@@ -1,0 +1,14 @@
+[package]
+name    = "osc-protocol"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dev-dependencies]
+osc-protocol = { path = ".", features = ["software-crc"] }
+
+[features]
+default      = []
+# Reference implementation of osc-CRC-16. Off by default so chips
+# bring their own (V006: SPI engine + DMA); hosts and tests turn it on.
+software-crc = []
