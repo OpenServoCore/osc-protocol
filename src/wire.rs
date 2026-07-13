@@ -1,5 +1,5 @@
 //! osc-native wire primitives: ID, packed `INST` byte, and frame span math.
-//! Layout only — no buffering.
+//! Layout only -- no buffering.
 
 /// Frame ID byte. `0x01..=0xF9` unicast, `0xFE` broadcast; `0x00`/`0xFF` and
 /// `0xFA..=0xFD` never address a servo on the wire.
@@ -125,6 +125,7 @@ pub enum MgmtOp {
     Save = 0x03,
     Reboot = 0x04,
     Factory = 0x05,
+    Cal = 0x06,
 }
 
 impl MgmtOp {
@@ -136,21 +137,26 @@ impl MgmtOp {
             0x03 => Some(MgmtOp::Save),
             0x04 => Some(MgmtOp::Reboot),
             0x05 => Some(MgmtOp::Factory),
+            0x06 => Some(MgmtOp::Cal),
             _ => None,
         }
     }
 }
 
 /// Packed `INST` byte. Bit 7 selects the layout: instruction (opcode [6:4] +
-/// flags [3:0]) or status (result [6:2] + PAD bit 1 + ALERT bit 0). Every bit
-/// pattern is representable; validity comes from the typed accessors.
+/// flags [3:0]) or status (result [6:2] + bit 1 reserved + ALERT bit 0).
+/// Every bit pattern is representable; validity comes from the typed
+/// accessors.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Inst(pub u8);
 
 impl Inst {
     pub const FLAG_HOLD: u8 = 1 << 0;
-    pub const FLAG_PAD: u8 = 1 << 1;
+    /// Bit 0 on READ/GREAD: the payload names a profile slot.
+    pub const FLAG_PROFILE: u8 = Self::FLAG_HOLD;
+    // Bit 1 is reserved (0) in both layouts -- freed by the pad deletion,
+    // kept for future extensions.
     pub const FLAG_NOREPLY: u8 = 1 << 2;
     pub const FLAG_PER_TARGET: u8 = 1 << 3;
 
@@ -163,11 +169,8 @@ impl Inst {
     }
 
     #[inline]
-    pub const fn status(result: ResultCode, pad: bool, alert: bool) -> Self {
+    pub const fn status(result: ResultCode, alert: bool) -> Self {
         let mut b = Self::STATUS_BIT | ((result as u8) << 2);
-        if pad {
-            b |= Self::FLAG_PAD;
-        }
         if alert {
             b |= Self::ALERT_BIT;
         }
@@ -177,12 +180,6 @@ impl Inst {
     #[inline]
     pub const fn is_status(self) -> bool {
         self.0 & Self::STATUS_BIT != 0
-    }
-
-    /// PAD occupies bit 1 in both layouts.
-    #[inline]
-    pub const fn pad(self) -> bool {
-        self.0 & Self::FLAG_PAD != 0
     }
 
     /// Opcode of an instruction frame; `None` for status frames or opcode `0`.
@@ -197,6 +194,13 @@ impl Inst {
     #[inline]
     pub const fn hold(self) -> bool {
         self.0 & Self::FLAG_HOLD != 0
+    }
+
+    /// Bit 0's read-side meaning: on READ/GREAD the payload names a
+    /// profile slot instead of addr+count. Same bit as HOLD.
+    #[inline]
+    pub const fn profile(self) -> bool {
+        self.hold()
     }
 
     #[inline]
@@ -228,26 +232,36 @@ impl Inst {
 /// Max payload bytes; sized so the largest frame fits whole in the ring.
 pub const MAX_PAYLOAD: u8 = 252;
 
-/// Fixed CRC-covered prefix byte.
-pub const CRC_PREFIX: u8 = 0x00;
+/// UID field width in bytes: UUID-width, fixed. A chip fills it
+/// LSB-first from its silicon ID and zero-pads the tail (the V006's 96-bit
+/// ESIG leaves the top four bytes zero); no catalog MCU exceeds 128 bits.
+pub const UID_LEN: usize = 16;
 
-/// Pad iff the payload length is odd — an invariant, not an option.
-#[inline]
-pub const fn needs_pad(p: u8) -> bool {
-    p & 1 == 1
-}
+/// ENUM reply slots: a broadcast-ENUM reply delays its trigger by
+/// `0..ENUM_REPLY_SLOTS` byte-times, drawn from the responder's UID CRC
+/// XOR its free-running tick. Same-die matchers run cycle-identical
+/// firmware and otherwise answer in unison -- and two near-equal frames
+/// superimposed sub-bit-aligned read back as ONE clean frame instead of
+/// the collision garble the walk descends on.
+pub const ENUM_REPLY_SLOTS: u8 = 16;
 
-/// `LEN` for a `p`-byte payload: `INST + payload + pad + CRC` = `3 + p + pad`.
+/// TX-buffer alignment byte at offset 0: keeps the hardware CRC feed
+/// halfword-aligned and even; a CRC no-op (leading zero, init = 0). Not part
+/// of the wire checksum definition.
+pub const ALIGN_BYTE: u8 = 0x00;
+
+/// `LEN` for a `p`-byte payload: `INST + payload + CRC` = `3 + p`.
 /// Caller keeps `p <= MAX_PAYLOAD`.
 #[inline]
 pub const fn len_for(p: u8) -> u8 {
-    3 + p + needs_pad(p) as u8
+    3 + p
 }
 
-/// Payload length recovered from `LEN` and the PAD flag: `len - 3 - pad`.
+/// Payload length recovered from `LEN`: `len - 3` (validate guarantees
+/// `LEN >= 3`).
 #[inline]
-pub const fn payload_len(len: u8, pad: bool) -> u8 {
-    len - 3 - pad as u8
+pub const fn payload_len(len: u8) -> u8 {
+    len - 3
 }
 
 /// Ring bytes for a frame including the break byte: `3 + len` (max 258).
@@ -256,7 +270,9 @@ pub const fn footprint(len: u8) -> usize {
     3 + len as usize
 }
 
-/// CRC-covered bytes including the prefix: `1 + len`.
+/// Anchor-inclusive feed-span length (`1 + len`): the wire checksum covers
+/// `ID .. payload`, but a span counted from the anchor includes the
+/// break's `0x00` no-op byte -- the form receivers and buffers use.
 #[inline]
 pub const fn covered_len(len: u8) -> usize {
     1 + len as usize
@@ -318,7 +334,8 @@ mod tests {
         assert_eq!(MgmtOp::from_byte(0x00), None);
         assert_eq!(MgmtOp::from_byte(0x01), Some(MgmtOp::Enum));
         assert_eq!(MgmtOp::from_byte(0x05), Some(MgmtOp::Factory));
-        assert_eq!(MgmtOp::from_byte(0x06), None);
+        assert_eq!(MgmtOp::from_byte(0x06), Some(MgmtOp::Cal));
+        assert_eq!(MgmtOp::from_byte(0x07), None);
     }
 
     #[test]
@@ -329,62 +346,53 @@ mod tests {
         assert!(i.hold());
         assert!(i.noreply());
         assert!(!i.per_target());
-        assert!(!i.pad());
         assert_eq!(i.result(), None);
     }
 
     #[test]
-    fn inst_write_padded_matches_vector() {
-        // Spec vector: WRITE id 2, INST byte 0x32 = opcode 0x3, PAD flag set.
-        let i = Inst(0x32);
-        assert_eq!(i.opcode(), Some(Opcode::Write));
-        assert!(i.pad());
-        assert!(!i.hold());
+    fn inst_profile_is_bit0_read_side() {
+        let r = Inst::instruction(Opcode::Read, Inst::FLAG_PROFILE);
+        assert!(r.profile());
+        assert!(r.hold());
+        let plain = Inst::instruction(Opcode::Read, 0);
+        assert!(!plain.profile());
     }
 
     #[test]
     fn inst_status_roundtrip() {
-        let s = Inst::status(ResultCode::Range, true, true);
+        let s = Inst::status(ResultCode::Range, true);
         assert!(s.is_status());
         assert_eq!(s.result(), Some(ResultCode::Range));
-        assert!(s.pad());
         assert!(s.alert());
         assert_eq!(s.opcode(), None);
     }
 
     #[test]
     fn inst_status_no_flags() {
-        let s = Inst::status(ResultCode::Ok, false, false);
+        let s = Inst::status(ResultCode::Ok, false);
         assert_eq!(s.0, 0x80);
-        assert!(!s.pad());
         assert!(!s.alert());
         assert_eq!(s.result(), Some(ResultCode::Ok));
     }
 
     #[test]
     fn span_math() {
-        // Even payload: no pad.
-        assert!(!needs_pad(2));
         assert_eq!(len_for(2), 5);
-        assert_eq!(payload_len(5, false), 2);
-        // Odd payload: pad.
-        assert!(needs_pad(3));
-        assert_eq!(len_for(3), 7);
-        assert_eq!(payload_len(7, true), 3);
+        assert_eq!(payload_len(5), 2);
+        // Odd payload: no pad, LEN even-legal.
+        assert_eq!(len_for(3), 6);
+        assert_eq!(payload_len(6), 3);
         // PING: empty payload.
         assert_eq!(len_for(0), 3);
         // Largest frame.
         assert_eq!(len_for(MAX_PAYLOAD), 255);
         assert_eq!(footprint(255), 258);
         assert_eq!(covered_len(255), 256);
-        // LEN is always odd.
-        assert_eq!(len_for(0) & 1, 1);
-        assert_eq!(len_for(1) & 1, 1);
     }
 
     #[test]
     fn span_covered_matches_vectors() {
-        // "00 05 07 30 80 01 2C 01" — WRITE id 5, p=4 payload, LEN 7.
+        // "00 05 07 30 80 01 2C 01" -- WRITE id 5, p=4 payload, LEN 7.
         assert_eq!(len_for(4), 7);
         assert_eq!(covered_len(7), 8);
         assert_eq!(footprint(7), 10);
