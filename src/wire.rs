@@ -281,7 +281,10 @@ impl Inst {
 pub const MAX_PAYLOAD: u8 = 252;
 
 /// Default response deadline: chain reclaim + host timeout, not a reply-time prescription.
-pub const DEFAULT_RESPONSE_DEADLINE_US: u16 = 60;
+/// Covers a servo's turnaround and the pauses inside its reply while its
+/// control loop runs at a higher priority than the bus, up to the published
+/// capacity.
+pub const DEFAULT_RESPONSE_DEADLINE_US: u16 = 1000;
 
 /// Byte-times of ring silence that kill a parked partial frame -- the
 /// fallback death authority servo-side, and the host's post-garble pacing gap.
