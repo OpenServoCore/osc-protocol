@@ -13,6 +13,7 @@ pub mod crc;
 pub mod frame;
 pub mod group;
 pub mod reply;
+pub mod tel;
 pub mod wire;
 
 pub use bytes::FrameBytes;
