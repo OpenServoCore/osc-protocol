@@ -297,8 +297,9 @@ pub const MAX_PAYLOAD: u8 = 252;
 /// capacity.
 pub const DEFAULT_RESPONSE_DEADLINE_US: u16 = 1000;
 
-/// Byte-times of ring silence that kill a parked partial frame -- the
-/// fallback death authority servo-side, and the host's post-garble pacing gap.
+/// Byte-times of ring silence that kill a parked partial frame with
+/// no break behind it, servo-side. Hosts pace one after garble as margin for
+/// servos without the break stamp; a later break ends the junk on its own.
 pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 
 /// Rescue pulse: the servo sampler declares rescue at this much
