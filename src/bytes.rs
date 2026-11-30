@@ -3,7 +3,7 @@
 //! arrives as head + tail. `tail` is empty in the common case, so the
 //! contiguous accessors branch once and stay cheap.
 
-/// A frame's bytes as up to two contiguous segments -- `tail` logically follows
+/// A frame's bytes as up to two contiguous segments - `tail` logically follows
 /// `head`. Every accessor is non-panicking (bounds-checked, `Option` returns).
 #[derive(Copy, Clone)]
 pub struct FrameBytes<'a> {

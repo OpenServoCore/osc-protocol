@@ -1,5 +1,5 @@
 //! osc-native RX views: a `#[repr(C)]` header over ring bytes plus zero-copy
-//! payload parsers. Layout only -- the
+//! payload parsers. Layout only - the
 //! chip owns the ring and its cursor; these borrow into it.
 
 use crate::bytes::FrameBytes;
@@ -16,7 +16,7 @@ pub enum FrameError {
 
 /// The four fixed bytes at a frame anchor: the break's `0x00` ring byte, then
 /// `ID`, `LEN`, `INST`. All fields are `u8`-transparent, so the struct
-/// is four bytes at alignment 1 and any bit pattern is a valid `Header` -- that
+/// is four bytes at alignment 1 and any bit pattern is a valid `Header` - that
 /// is what makes the pointer casts below sound.
 #[repr(C)]
 pub struct Header {
@@ -47,8 +47,8 @@ impl Header {
         unsafe { &*(p as *const Header) }
     }
 
-    /// `LEN` must cover INST + CRC (>= 3), `ID` addressable, and -- for
-    /// instruction frames -- the opcode nonzero.
+    /// `LEN` must cover INST + CRC (>= 3), `ID` addressable, and - for
+    /// instruction frames - the opcode nonzero.
     pub fn validate(&self) -> Result<(), FrameError> {
         if self.len < 3 {
             return Err(FrameError::ShortLen);
@@ -179,7 +179,7 @@ impl<'a> EnumReq<'a> {
 }
 
 /// Does `uid` begin with the `prefix_len`-bit prefix? The prefix is an
-/// LSB-first bit stream -- bit `k` is `uid[k/8] >> (k%8) & 1`, the order the
+/// LSB-first bit stream - bit `k` is `uid[k/8] >> (k%8) & 1`, the order the
 /// UART itself shifts bits onto the wire. `prefix` holds the bytes
 /// [`EnumReq::parse`] admits; bits past `prefix_len` compare nothing.
 pub fn uid_prefix_matches(uid: &[u8; wire::UID_LEN], prefix_len: u8, prefix: FrameBytes) -> bool {
@@ -237,7 +237,7 @@ impl<'a> AssignReq<'a> {
     }
 }
 
-/// MGMT CAL args: `gap_us(2 LE)`, `gaps(1)` -- the host follows the
+/// MGMT CAL args: `gap_us(2 LE)`, `gaps(1)` - the host follows the
 /// frame with `gaps + 1` bare breaks spaced exactly `gap_us` apart, its
 /// crystal keeping the spacing. Zero in either field is no train.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

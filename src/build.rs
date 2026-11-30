@@ -1,4 +1,4 @@
-//! Instruction payload builders -- the encode mirror of the `frame`/`group`
+//! Instruction payload builders - the encode mirror of the `frame`/`group`
 //! parsers. Hosts and tests
 //! write payloads through these into a caller buffer (typically
 //! [`FrameBuf::payload_mut`](crate::reply::FrameBuf::payload_mut)); the
@@ -7,7 +7,7 @@
 //! The contract is parse-level validity, exactly: a built payload always
 //! round-trips through its parser, and anything the parser would reject
 //! (empty id list, zero CAL fields, ragged geometry, the payload ceiling)
-//! refuses to build. Semantic validity -- id ranges, table addressing --
+//! refuses to build. Semantic validity - id ranges, table addressing -
 //! stays the responder's verdict, reachable on the wire by construction.
 
 use crate::frame::Reboot;
@@ -242,7 +242,7 @@ pub fn mgmt_assign(dst: &mut [u8], uid: &[u8; wire::UID_LEN], new_id: u8) -> Opt
 }
 
 /// MGMT CAL: `sub-op(1) gap_us(2 LE) gaps(1)`. Zero in either field
-/// is no train -- rejected here as the parser rejects it.
+/// is no train - rejected here as the parser rejects it.
 pub fn mgmt_cal(dst: &mut [u8], gap_us: u16, gaps: u8) -> Option<usize> {
     if gap_us == 0 || gaps == 0 || cap(dst) < 4 {
         return None;
@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn builders_hold_the_payload_ceiling() {
-        // 250 ids would build a 254 B payload -- past the payload ceiling even
+        // 250 ids would build a 254 B payload - past the payload ceiling even
         // in a roomier buffer.
         let mut b = [0u8; 300];
         let ids = [Id::new(1); 250];

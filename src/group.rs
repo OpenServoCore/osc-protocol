@@ -5,7 +5,7 @@
 //! validation up front (payloads cap at 252 B, so even the
 //! variable-stride walk is trivially cheap); the iterators then run over
 //! known-well-formed bytes and stay branch-light. A servo's reply slot is its
-//! 0-based position in the listed order -- `slot_of` / `find` report it.
+//! 0-based position in the listed order - `slot_of` / `find` report it.
 //!
 //! Duplicate IDs are legal on the wire; first match wins in `find`/`slot_of`.
 
@@ -35,7 +35,7 @@ pub struct GreadProfileTarget {
     pub slot: u8,
 }
 
-/// Uniform GREAD: `addr(2) count(2) id-list(1 each)` -- one span, many servos,
+/// Uniform GREAD: `addr(2) count(2) id-list(1 each)` - one span, many servos,
 /// replies chain in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadUniform<'a> {
@@ -69,7 +69,7 @@ impl<'a> GreadUniform<'a> {
     }
 }
 
-/// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x` -- fixed 5-byte entries.
+/// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x` - fixed 5-byte entries.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadPerTarget<'a> {
     entries: FrameBytes<'a>,
@@ -120,7 +120,7 @@ impl Iterator for GreadPerTargetIter<'_> {
     }
 }
 
-/// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)` -- one profile slot, many
+/// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)` - one profile slot, many
 /// servos, replies chain in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfileUniform<'a> {
@@ -151,7 +151,7 @@ impl<'a> GreadProfileUniform<'a> {
     }
 }
 
-/// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x` -- fixed 2-byte entries.
+/// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x` - fixed 2-byte entries.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfilePerTarget<'a> {
     entries: FrameBytes<'a>,
@@ -200,7 +200,7 @@ impl Iterator for GreadProfilePerTargetIter<'_> {
     }
 }
 
-/// Uniform GWRITE: `addr(2) count(1) [id(1) data(count)]x` -- fixed-stride
+/// Uniform GWRITE: `addr(2) count(1) [id(1) data(count)]x` - fixed-stride
 /// entries after the 3-byte head.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwriteUniform<'a> {
@@ -220,7 +220,7 @@ impl<'a> GwriteUniform<'a> {
         let entries = payload.sub(3, payload.len().checked_sub(3)?)?;
         let stride = 1 + count as usize;
         // Reject a ragged tail without a divide (rv32ec +zmmul has no hardware
-        // remainder): walk in stride steps. Bounded -- payloads cap at 252 B.
+        // remainder): walk in stride steps. Bounded - payloads cap at 252 B.
         let mut rem = entries.len();
         if rem == 0 {
             return None;
@@ -271,7 +271,7 @@ impl<'a> Iterator for GwriteUniformIter<'a> {
     }
 }
 
-/// PER_TARGET GWRITE: `[id(1) addr(2) count(1) data(count)]x` -- variable
+/// PER_TARGET GWRITE: `[id(1) addr(2) count(1) data(count)]x` - variable
 /// stride, each entry's `count` sizes its own data.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwritePerTarget<'a> {

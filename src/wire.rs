@@ -1,5 +1,5 @@
 //! osc-native wire primitives: ID, packed `INST` byte, and frame span math.
-//! Layout only -- no buffering.
+//! Layout only - no buffering.
 
 use crate::bytes::FrameBytes;
 
@@ -56,7 +56,7 @@ impl Id {
 
 /// Operational baud: four rates, default 1M. Recovery is the rescue
 /// break's job, so no crawl-speed fallback exists. The discriminant
-/// IS the `baud_rate_idx` config register value -- wire ABI, do not reorder.
+/// IS the `baud_rate_idx` config register value - wire ABI, do not reorder.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum BaudRate {
@@ -69,7 +69,7 @@ pub enum BaudRate {
 
 impl BaudRate {
     /// The rescue rate: the option floor, entered only via rescue
-    /// break -- volatile, config register untouched.
+    /// break - volatile, config register untouched.
     pub const RESCUE: Self = Self::B500000;
 
     pub const fn as_idx(self) -> u8 {
@@ -214,7 +214,7 @@ impl Inst {
     pub const FLAG_HOLD: u8 = 1 << 0;
     /// Bit 0 on READ/GREAD: the payload names a profile slot.
     pub const FLAG_PROFILE: u8 = Self::FLAG_HOLD;
-    // Bit 1 is reserved (0) in both layouts -- freed by the pad deletion,
+    // Bit 1 is reserved (0) in both layouts - freed by the pad deletion,
     // kept for future extensions.
     pub const FLAG_NOREPLY: u8 = 1 << 2;
     pub const FLAG_PER_TARGET: u8 = 1 << 3;
@@ -314,7 +314,7 @@ pub const UID_LEN: usize = 16;
 /// ENUM reply slots: a broadcast-ENUM reply delays its trigger by
 /// `0..ENUM_REPLY_SLOTS` byte-times, drawn from the responder's UID CRC
 /// XOR its free-running tick. Same-die matchers run cycle-identical
-/// firmware and otherwise answer in unison -- and two near-equal frames
+/// firmware and otherwise answer in unison - and two near-equal frames
 /// superimposed sub-bit-aligned read back as ONE clean frame instead of
 /// the collision garble the walk descends on.
 pub const ENUM_REPLY_SLOTS: u8 = 16;
@@ -375,7 +375,7 @@ pub const fn footprint(len: u8) -> usize {
 
 /// Anchor-inclusive feed-span length (`1 + len`): the wire checksum covers
 /// `ID .. payload`, but a span counted from the anchor includes the
-/// break's `0x00` no-op byte -- the form receivers and buffers use.
+/// break's `0x00` no-op byte - the form receivers and buffers use.
 #[inline]
 pub const fn covered_len(len: u8) -> usize {
     1 + len as usize
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn span_covered_matches_vectors() {
-        // "00 05 07 30 80 01 2C 01" -- WRITE id 5, p=4 payload, LEN 7.
+        // "00 05 07 30 80 01 2C 01" - WRITE id 5, p=4 payload, LEN 7.
         assert_eq!(len_for(4), 7);
         assert_eq!(covered_len(7), 8);
         assert_eq!(footprint(7), 10);

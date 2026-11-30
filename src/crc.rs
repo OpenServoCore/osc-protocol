@@ -4,7 +4,7 @@
 //! lowers the bit loop to a 512 B byte table at O3. The span routine stays out
 //! of line so the table walk exists once; only the one-byte fold inlines.
 //!
-//! Flavor: **CRC-16/ARC** -- poly `0x8005` reflected (`0xA001`), init `0x0000`,
+//! Flavor: **CRC-16/ARC** - poly `0x8005` reflected (`0xA001`), init `0x0000`,
 //! reflected input and output, no output XOR. Check: `crc("123456789") =
 //! 0xBB3D`. Byte-wise and prefix-free; a leading `0x00` is a no-op (init = 0),
 //! which is what lets hardware receivers feed the anchor-inclusive ring span
@@ -34,7 +34,7 @@ pub fn osc_crc(covered: &[u8]) -> u16 {
     osc_crc_continue(0, covered)
 }
 
-/// Accumulate `chunk` into a running CRC -- byte-wise, so chunks may split
+/// Accumulate `chunk` into a running CRC - byte-wise, so chunks may split
 /// anywhere (mirrors the hardware engine spanning DMA arms).
 /// `osc_crc(x) == osc_crc_continue(0, x)`.
 #[inline(never)]
@@ -48,7 +48,7 @@ pub fn osc_crc_continue(mut crc: u16, chunk: &[u8]) -> u16 {
 /// Reverse the bit order of a 16-bit value. The V006 SPI CRC unit's register
 /// holds the bit-reversed checksum in LSB-first mode: chip
 /// providers apply this once per frame. Three parallel in-byte swap stages,
-/// then the byte swap -- no table, no multiply.
+/// then the byte swap - no table, no multiply.
 #[inline]
 pub fn bitrev16(v: u16) -> u16 {
     let mut x = v as u32;
