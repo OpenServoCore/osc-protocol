@@ -9,8 +9,11 @@ use crate::wire::{self, BaudRate, Id, Inst, MgmtOp};
 /// frame is dropped, no reply.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FrameError {
+    /// `LEN` is below 3, too short for `INST` and the CRC.
     ShortLen,
+    /// `ID` is neither a unicast address nor broadcast.
     BadId,
+    /// An instruction frame with opcode 0.
     BadOpcode,
 }
 
@@ -20,15 +23,21 @@ pub enum FrameError {
 /// is what makes the pointer casts below sound.
 #[repr(C)]
 pub struct Header {
+    /// The break's `0x00` byte, or the alignment byte in a send buffer.
     pub brk: u8,
+    /// The address byte.
     pub id: Id,
+    /// `INST` + payload + CRC bytes.
     pub len: u8,
+    /// The packed instruction or status byte.
     pub inst: Inst,
 }
 
 impl Header {
+    /// Bytes in a header, the anchor byte included.
     pub const SIZE: usize = 4;
 
+    /// The header over the first four bytes of a frame.
     #[inline]
     pub fn from_bytes(b: &[u8; 4]) -> &Header {
         // SAFETY: `Header` is four repr(transparent) u8 newtypes (size 4,
@@ -37,6 +46,9 @@ impl Header {
         unsafe { &*(b.as_ptr() as *const Header) }
     }
 
+    /// The header at a raw anchor pointer, for a receiver that reads frames
+    /// in place in its ring buffer.
+    ///
     /// # Safety
     /// `p` must point to 4 readable bytes. The caller picks the lifetime `'a`
     /// and must keep the ring memory valid for it.
@@ -68,11 +80,15 @@ impl Header {
         wire::footprint(self.len)
     }
 
+    /// Bytes from the anchor up to the CRC, the span the CRC covers counted
+    /// with the anchor byte ([`wire::covered_len`]).
     #[inline]
     pub fn covered_len(&self) -> usize {
         wire::covered_len(self.len)
     }
 
+    /// Payload bytes, `LEN - 3`. Call it on a header that passed
+    /// [`validate`](Self::validate).
     #[inline]
     pub fn payload_len(&self) -> u8 {
         wire::payload_len(self.len)
@@ -82,11 +98,14 @@ impl Header {
 /// READ / GREAD span request: `addr(2), count(2)` little-endian.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ReadReq {
+    /// First table address.
     pub addr: u16,
+    /// Bytes to read.
     pub count: u16,
 }
 
 impl ReadReq {
+    /// `None` unless the payload is exactly 4 bytes.
     #[inline]
     pub fn parse(payload: FrameBytes) -> Option<ReadReq> {
         if payload.len() != 4 {
@@ -103,10 +122,12 @@ impl ReadReq {
 /// addr+count.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ProfileReq {
+    /// The profile slot to read.
     pub slot: u8,
 }
 
 impl ProfileReq {
+    /// `None` unless the payload is exactly 1 byte.
     #[inline]
     pub fn parse(payload: FrameBytes) -> Option<ProfileReq> {
         if payload.len() != 1 {
@@ -121,11 +142,14 @@ impl ProfileReq {
 /// WRITE request: `addr(2)` little-endian, then the data bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WriteReq<'a> {
+    /// First table address.
     pub addr: u16,
+    /// The bytes to write, borrowed from the frame. May be empty.
     pub data: FrameBytes<'a>,
 }
 
 impl<'a> WriteReq<'a> {
+    /// `None` when the payload is shorter than the address.
     #[inline]
     pub fn parse(payload: FrameBytes<'a>) -> Option<WriteReq<'a>> {
         let addr = payload.u16_le_at(0)?;
@@ -137,11 +161,14 @@ impl<'a> WriteReq<'a> {
 /// MGMT request: sub-op byte, then its args.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct MgmtReq<'a> {
+    /// The sub-op.
     pub op: MgmtOp,
+    /// The rest of the payload, parsed by the sub-op's own type.
     pub args: FrameBytes<'a>,
 }
 
 impl<'a> MgmtReq<'a> {
+    /// `None` for an empty payload or an unknown sub-op.
     #[inline]
     pub fn parse(payload: FrameBytes<'a>) -> Option<MgmtReq<'a>> {
         let op = MgmtOp::from_byte(payload.u8_at(0)?)?;
@@ -154,13 +181,18 @@ impl<'a> MgmtReq<'a> {
 /// `ceil(prefix_len/8)`-byte prefix, borrowed from the frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct EnumReq<'a> {
+    /// Prefix length in bits.
     pub prefix_len: u8,
+    /// The `ceil(prefix_len / 8)` prefix bytes.
     pub prefix: FrameBytes<'a>,
 }
 
 impl<'a> EnumReq<'a> {
+    /// The longest prefix, a whole UID.
     pub const MAX_PREFIX_BITS: u8 = (wire::UID_LEN * 8) as u8;
 
+    /// `None` when `prefix_len` is over [`MAX_PREFIX_BITS`](Self::MAX_PREFIX_BITS)
+    /// or the byte count does not match it.
     #[inline]
     pub fn parse(args: FrameBytes<'a>) -> Option<EnumReq<'a>> {
         let prefix_len = args.u8_at(0)?;
@@ -196,14 +228,19 @@ pub fn uid_prefix_matches(uid: &[u8; wire::UID_LEN], prefix_len: u8, prefix: Fra
 /// where the servo goes and at what rate.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Reboot {
+    /// Restart into the application.
     App,
+    /// Restart into the bootloader, running at this rate.
     Bootloader(BaudRate),
 }
 
 impl Reboot {
+    /// `mode` byte for [`Reboot::App`].
     pub const MODE_APP: u8 = 0;
+    /// `mode` byte for [`Reboot::Bootloader`].
     pub const MODE_BOOTLOADER: u8 = 1;
 
+    /// `None` for an unknown mode, a bad baud index, or the wrong length.
     #[inline]
     pub fn parse(args: FrameBytes<'_>) -> Option<Reboot> {
         match (args.len(), args.u8_at(0)?) {
@@ -220,11 +257,14 @@ impl Reboot {
 /// from the frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct AssignReq<'a> {
+    /// The 16-byte UID of the servo to assign.
     pub uid: FrameBytes<'a>,
+    /// The ID it takes. Its range is checked by the servo, not here.
     pub new_id: u8,
 }
 
 impl<'a> AssignReq<'a> {
+    /// `None` unless the args are exactly 17 bytes.
     #[inline]
     pub fn parse(args: FrameBytes<'a>) -> Option<AssignReq<'a>> {
         if args.len() != wire::UID_LEN + 1 {
@@ -242,11 +282,14 @@ impl<'a> AssignReq<'a> {
 /// crystal keeping the spacing. Zero in either field is no train.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct CalReq {
+    /// Spacing between the breaks, microseconds.
     pub gap_us: u16,
+    /// Gaps in the train, one less than the breaks.
     pub gaps: u8,
 }
 
 impl CalReq {
+    /// `None` for the wrong length or a zero in either field.
     #[inline]
     pub fn parse(args: FrameBytes) -> Option<CalReq> {
         if args.len() != 3 {

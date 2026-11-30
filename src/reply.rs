@@ -22,6 +22,7 @@ impl<const N: usize> FrameBuf<N> {
     /// Smallest layout is the empty-payload frame: prefix + header + CRC.
     const MIN: usize = 6;
 
+    /// A zeroed buffer. An `N` below 6 fails to compile.
     #[inline]
     pub const fn new() -> Self {
         const { assert!(N >= Self::MIN) }

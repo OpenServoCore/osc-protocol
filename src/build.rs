@@ -116,6 +116,8 @@ pub struct GwriteUniform<'a> {
 }
 
 impl<'a> GwriteUniform<'a> {
+    /// Writes the head into `dst`. `None` when `count` is 0 or `dst` has no
+    /// room for the head.
     pub fn new(dst: &'a mut [u8], addr: u16, count: u8) -> Option<Self> {
         if count == 0 || cap(dst) < 3 {
             return None;
@@ -125,6 +127,8 @@ impl<'a> GwriteUniform<'a> {
         Some(Self { dst, len: 3, count })
     }
 
+    /// Appends one entry. `None`, with nothing written, when `data` is not
+    /// `count` bytes or the entry does not fit.
     pub fn push(&mut self, id: Id, data: &[u8]) -> Option<()> {
         if data.len() != self.count as usize {
             return None;
@@ -154,10 +158,13 @@ pub struct GwritePerTarget<'a> {
 }
 
 impl<'a> GwritePerTarget<'a> {
+    /// An empty payload in `dst`.
     pub fn new(dst: &'a mut [u8]) -> Self {
         Self { dst, len: 0 }
     }
 
+    /// Appends one entry. `None`, with nothing written, when `data` is over
+    /// 255 bytes or the entry does not fit.
     pub fn push(&mut self, id: Id, addr: u16, data: &[u8]) -> Option<()> {
         if data.len() > u8::MAX as usize {
             return None;

@@ -15,23 +15,31 @@ use crate::wire::Id;
 /// A resolved PER_TARGET GREAD entry: one span request for one servo.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadTarget {
+    /// The servo.
     pub id: Id,
+    /// First table address.
     pub addr: u16,
+    /// Bytes to read.
     pub count: u16,
 }
 
 /// A resolved PER_TARGET GWRITE entry: one servo's own span and data.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwriteTarget<'a> {
+    /// The servo.
     pub id: Id,
+    /// First table address.
     pub addr: u16,
+    /// The bytes to write, borrowed from the frame.
     pub data: FrameBytes<'a>,
 }
 
 /// A resolved PER_TARGET GREAD+PROFILE entry: one profile slot for one servo.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfileTarget {
+    /// The servo.
     pub id: Id,
+    /// The profile slot to read.
     pub slot: u8,
 }
 
@@ -39,12 +47,15 @@ pub struct GreadProfileTarget {
 /// replies chain in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadUniform<'a> {
+    /// First table address.
     pub addr: u16,
+    /// Bytes each servo returns.
     pub count: u16,
     ids: FrameBytes<'a>,
 }
 
 impl<'a> GreadUniform<'a> {
+    /// `None` when the head is short or no ID is listed.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let addr = payload.u16_le_at(0)?;
@@ -56,10 +67,12 @@ impl<'a> GreadUniform<'a> {
         Some(Self { addr, count, ids })
     }
 
+    /// The listed IDs in order.
     pub fn ids(&self) -> impl Iterator<Item = Id> + 'a {
         self.ids.bytes().map(Id::new)
     }
 
+    /// `id`'s 0-based place in the list, its turn in the status chain.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn slot_of(&self, id: Id) -> Option<u8> {
         self.ids
@@ -76,6 +89,7 @@ pub struct GreadPerTarget<'a> {
 }
 
 impl<'a> GreadPerTarget<'a> {
+    /// `None` for an empty payload or one that is not whole entries.
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         if payload.is_empty() || !payload.len().is_multiple_of(5) {
             return None;
@@ -83,10 +97,13 @@ impl<'a> GreadPerTarget<'a> {
         Some(Self { entries: payload })
     }
 
+    /// The entries in order.
     pub fn iter(&self) -> GreadPerTargetIter<'a> {
         GreadPerTargetIter { rest: self.entries }
     }
 
+    /// The first entry for `id` and its 0-based place, its turn in the
+    /// status chain.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<(u8, GreadTarget)> {
         self.iter()
@@ -96,6 +113,7 @@ impl<'a> GreadPerTarget<'a> {
     }
 }
 
+/// Iterator over the entries of a [`GreadPerTarget`].
 #[derive(Copy, Clone, Debug)]
 pub struct GreadPerTargetIter<'a> {
     rest: FrameBytes<'a>,
@@ -124,11 +142,13 @@ impl Iterator for GreadPerTargetIter<'_> {
 /// servos, replies chain in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfileUniform<'a> {
+    /// The profile slot every servo reads.
     pub slot: u8,
     ids: FrameBytes<'a>,
 }
 
 impl<'a> GreadProfileUniform<'a> {
+    /// `None` when the slot byte is missing or no ID is listed.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let slot = payload.u8_at(0)?;
@@ -139,10 +159,12 @@ impl<'a> GreadProfileUniform<'a> {
         Some(Self { slot, ids })
     }
 
+    /// The listed IDs in order.
     pub fn ids(&self) -> impl Iterator<Item = Id> + 'a {
         self.ids.bytes().map(Id::new)
     }
 
+    /// `id`'s 0-based place in the list, its turn in the status chain.
     pub fn slot_of(&self, id: Id) -> Option<u8> {
         self.ids
             .bytes()
@@ -158,6 +180,7 @@ pub struct GreadProfilePerTarget<'a> {
 }
 
 impl<'a> GreadProfilePerTarget<'a> {
+    /// `None` for an empty payload or one that is not whole entries.
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         if payload.is_empty() || !payload.len().is_multiple_of(2) {
             return None;
@@ -165,10 +188,13 @@ impl<'a> GreadProfilePerTarget<'a> {
         Some(Self { entries: payload })
     }
 
+    /// The entries in order.
     pub fn iter(&self) -> GreadProfilePerTargetIter<'a> {
         GreadProfilePerTargetIter { rest: self.entries }
     }
 
+    /// The first entry for `id` and its 0-based place, its turn in the
+    /// status chain.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<(u8, GreadProfileTarget)> {
         self.iter()
@@ -178,6 +204,7 @@ impl<'a> GreadProfilePerTarget<'a> {
     }
 }
 
+/// Iterator over the entries of a [`GreadProfilePerTarget`].
 #[derive(Copy, Clone, Debug)]
 pub struct GreadProfilePerTargetIter<'a> {
     rest: FrameBytes<'a>,
@@ -204,12 +231,15 @@ impl Iterator for GreadProfilePerTargetIter<'_> {
 /// entries after the 3-byte head.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwriteUniform<'a> {
+    /// First table address.
     pub addr: u16,
+    /// Data bytes per servo.
     pub count: u8,
     entries: FrameBytes<'a>,
 }
 
 impl<'a> GwriteUniform<'a> {
+    /// `None` for a short head, a zero `count`, no entry, or a ragged tail.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let addr = payload.u16_le_at(0)?;
@@ -238,6 +268,7 @@ impl<'a> GwriteUniform<'a> {
         })
     }
 
+    /// The `(id, data)` entries in order.
     pub fn iter(&self) -> GwriteUniformIter<'a> {
         GwriteUniformIter {
             rest: self.entries,
@@ -245,12 +276,14 @@ impl<'a> GwriteUniform<'a> {
         }
     }
 
+    /// The data of the first entry for `id`.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<FrameBytes<'a>> {
         self.iter().find(|(i, _)| *i == id).map(|(_, d)| d)
     }
 }
 
+/// Iterator over the entries of a [`GwriteUniform`].
 #[derive(Copy, Clone, Debug)]
 pub struct GwriteUniformIter<'a> {
     rest: FrameBytes<'a>,
@@ -279,6 +312,7 @@ pub struct GwritePerTarget<'a> {
 }
 
 impl<'a> GwritePerTarget<'a> {
+    /// `None` for an empty payload or an entry that runs past the end.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         if payload.is_empty() {
@@ -293,16 +327,19 @@ impl<'a> GwritePerTarget<'a> {
         Some(Self { entries: payload })
     }
 
+    /// The entries in order.
     pub fn iter(&self) -> GwritePerTargetIter<'a> {
         GwritePerTargetIter { rest: self.entries }
     }
 
+    /// The first entry for `id`.
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<GwriteTarget<'a>> {
         self.iter().find(|t| t.id == id)
     }
 }
 
+/// Iterator over the entries of a [`GwritePerTarget`].
 #[derive(Copy, Clone, Debug)]
 pub struct GwritePerTargetIter<'a> {
     rest: FrameBytes<'a>,

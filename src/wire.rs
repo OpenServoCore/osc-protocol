@@ -10,8 +10,11 @@ use crate::bytes::FrameBytes;
 pub struct Id(pub u8);
 
 impl Id {
+    /// The broadcast address, `0xFE`.
     pub const BROADCAST: Self = Self(0xFE);
 
+    /// Any byte, unchecked. [`is_valid`](Self::is_valid) says whether it
+    /// can address a servo.
     #[inline]
     pub const fn new(b: u8) -> Self {
         Self(b)
@@ -26,21 +29,25 @@ impl Id {
         }
     }
 
+    /// The raw byte.
     #[inline]
     pub const fn as_byte(self) -> u8 {
         self.0
     }
 
+    /// True for `0xFE`.
     #[inline]
     pub const fn is_broadcast(self) -> bool {
         self.0 == 0xFE
     }
 
+    /// True for `0x01..=0xF9`.
     #[inline]
     pub const fn is_unicast(self) -> bool {
         matches!(self.0, 0x01..=0xF9)
     }
 
+    /// True for a unicast address or broadcast, the IDs a frame may carry.
     #[inline]
     pub const fn is_valid(self) -> bool {
         self.is_unicast() || self.is_broadcast()
@@ -60,10 +67,14 @@ impl Id {
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum BaudRate {
+    /// 500 000 baud.
     #[default]
     B500000 = 0,
+    /// 1 000 000 baud.
     B1000000 = 1,
+    /// 2 000 000 baud.
     B2000000 = 2,
+    /// 3 000 000 baud.
     B3000000 = 3,
 }
 
@@ -72,10 +83,12 @@ impl BaudRate {
     /// break - volatile, config register untouched.
     pub const RESCUE: Self = Self::B500000;
 
+    /// The rate index, the `baud_rate_idx` register value.
     pub const fn as_idx(self) -> u8 {
         self as u8
     }
 
+    /// The rate in baud.
     pub const fn as_hz(self) -> u32 {
         match self {
             BaudRate::B500000 => 500_000,
@@ -96,6 +109,7 @@ impl BaudRate {
         }
     }
 
+    /// `None` unless `idx` is `0..=3`.
     pub const fn from_idx(idx: u8) -> Option<Self> {
         match idx {
             0 => Some(BaudRate::B500000),
@@ -107,16 +121,24 @@ impl BaudRate {
     }
 }
 
-/// Instruction opcode, `INST` bits [6:4]. `0x0` is invalid.
+/// Instruction opcode, `INST` bits `[6:4]`. `0x0` is invalid.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Opcode {
+    /// PING: no payload, the reply carries the model number and the
+    /// firmware version.
     Ping = 0x1,
+    /// READ: one span of the register table.
     Read = 0x2,
+    /// WRITE: one span of the register table.
     Write = 0x3,
+    /// COMMIT: apply the writes staged with HOLD.
     Commit = 0x4,
+    /// GREAD: a group read, answered as a status chain.
     Gread = 0x5,
+    /// GWRITE: a group write, never answered.
     Gwrite = 0x6,
+    /// MGMT: a management sub-op.
     Mgmt = 0x7,
 }
 
@@ -137,21 +159,31 @@ impl Opcode {
     }
 }
 
-/// Status result code, `INST` bits [6:2]. `10..=31` reserved/invalid.
+/// Status result code, `INST` bits `[6:2]`. `10..=31` reserved/invalid.
 /// `Stream` marks a servo-initiated TEL burst frame (not a command ack), so
 /// parsers split the two without state.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ResultCode {
+    /// The instruction was carried out.
     Ok = 0,
+    /// Unknown opcode or flags.
     Instruction = 1,
+    /// Address or count out of bounds, or a bad profile slot.
     Range = 2,
+    /// A read-only byte, or a request the servo's state does not allow.
     Access = 3,
+    /// A field rule rejected the value.
     Validation = 4,
+    /// The servo cannot take the request now.
     Busy = 5,
+    /// The reply would be larger than the frame ceiling.
     Limit = 6,
+    /// The servo before this one in a status chain did not answer.
     PredecessorSilent = 7,
+    /// A hardware fault kept the servo from carrying it out.
     Hardware = 8,
+    /// A TEL burst frame, not a reply.
     Stream = 9,
 }
 
@@ -179,15 +211,22 @@ impl ResultCode {
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum MgmtOp {
+    /// ENUM: find servos by UID prefix.
     Enum = 0x01,
+    /// ASSIGN: give the servo with a UID a new ID.
     Assign = 0x02,
+    /// SAVE: store the persisted regions.
     Save = 0x03,
+    /// REBOOT: restart into the application or the bootloader.
     Reboot = 0x04,
+    /// FACTORY: return to the defaults.
     Factory = 0x05,
+    /// CAL: clock calibration with a train of breaks.
     Cal = 0x06,
 }
 
 impl MgmtOp {
+    /// `None` for an unknown sub-op byte.
     #[inline]
     pub const fn from_byte(b: u8) -> Option<MgmtOp> {
         match b {
@@ -202,8 +241,8 @@ impl MgmtOp {
     }
 }
 
-/// Packed `INST` byte. Bit 7 selects the layout: instruction (opcode [6:4] +
-/// flags [3:0]) or status (result [6:2] + bit 1 reserved + ALERT bit 0).
+/// Packed `INST` byte. Bit 7 selects the layout: instruction (opcode `[6:4]` +
+/// flags `[3:0]`) or status (result `[6:2]` + bit 1 reserved + ALERT bit 0).
 /// Every bit pattern is representable; validity comes from the typed
 /// accessors.
 #[repr(transparent)]
@@ -211,22 +250,27 @@ impl MgmtOp {
 pub struct Inst(pub u8);
 
 impl Inst {
+    /// Bit 0 on writes: stage the write, COMMIT applies it.
     pub const FLAG_HOLD: u8 = 1 << 0;
     /// Bit 0 on READ/GREAD: the payload names a profile slot.
     pub const FLAG_PROFILE: u8 = Self::FLAG_HOLD;
     // Bit 1 is reserved (0) in both layouts - freed by the pad deletion,
     // kept for future extensions.
+    /// Bit 2: send no status frame.
     pub const FLAG_NOREPLY: u8 = 1 << 2;
+    /// Bit 3: a group instruction in the per-target form.
     pub const FLAG_PER_TARGET: u8 = 1 << 3;
 
     const STATUS_BIT: u8 = 0x80;
     const ALERT_BIT: u8 = 1 << 0;
 
+    /// An instruction byte. Only the low four bits of `flags` are used.
     #[inline]
     pub const fn instruction(op: Opcode, flags: u8) -> Self {
         Self(((op as u8) << 4) | (flags & 0x0F))
     }
 
+    /// A status byte.
     #[inline]
     pub const fn status(result: ResultCode, alert: bool) -> Self {
         let mut b = Self::STATUS_BIT | ((result as u8) << 2);
@@ -236,6 +280,7 @@ impl Inst {
         Self(b)
     }
 
+    /// True when bit 7 is set.
     #[inline]
     pub const fn is_status(self) -> bool {
         self.0 & Self::STATUS_BIT != 0
@@ -250,6 +295,7 @@ impl Inst {
         Opcode::from_bits((self.0 >> 4) & 0x07)
     }
 
+    /// The HOLD flag (bit 0).
     #[inline]
     pub const fn hold(self) -> bool {
         self.0 & Self::FLAG_HOLD != 0
@@ -262,11 +308,13 @@ impl Inst {
         self.hold()
     }
 
+    /// The NOREPLY flag (bit 2).
     #[inline]
     pub const fn noreply(self) -> bool {
         self.0 & Self::FLAG_NOREPLY != 0
     }
 
+    /// The PER_TARGET flag (bit 3).
     #[inline]
     pub const fn per_target(self) -> bool {
         self.0 & Self::FLAG_PER_TARGET != 0
@@ -282,6 +330,8 @@ impl Inst {
         ResultCode::from_bits((self.0 >> 2) & 0x1F)
     }
 
+    /// The ALERT bit (bit 0) of a status byte. The servo sets it while its
+    /// alarm register is nonzero.
     #[inline]
     pub const fn alert(self) -> bool {
         self.0 & Self::ALERT_BIT != 0
@@ -319,7 +369,7 @@ pub const UID_LEN: usize = 16;
 /// the collision garble the walk descends on.
 pub const ENUM_REPLY_SLOTS: u8 = 16;
 
-/// TEL burst payload flags byte (payload[1]) bit 0: LAST frame of the
+/// TEL burst payload flags byte (`payload[1]`) bit 0: LAST frame of the
 /// burst, the line frees after it. Rest reserved 0.
 pub const STREAM_FLAG_LAST: u8 = 1 << 0;
 

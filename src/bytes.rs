@@ -12,16 +12,19 @@ pub struct FrameBytes<'a> {
 }
 
 impl<'a> FrameBytes<'a> {
+    /// The bytes of `head` followed by the bytes of `tail`.
     #[inline]
     pub fn new(head: &'a [u8], tail: &'a [u8]) -> Self {
         Self { head, tail }
     }
 
+    /// Total length of both segments.
     #[inline]
     pub fn len(&self) -> usize {
         self.head.len() + self.tail.len()
     }
 
+    /// True when both segments are empty.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.head.is_empty() && self.tail.is_empty()

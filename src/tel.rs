@@ -20,11 +20,14 @@ pub const TABLE_BYTES: u16 = 1024;
 /// One run of table bytes a row carries: `len` bytes from `addr`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chunk {
+    /// First table address.
     pub addr: u16,
+    /// Bytes, 0 for no chunk.
     pub len: u16,
 }
 
 impl Chunk {
+    /// `len` bytes from `addr`.
     pub const fn new(addr: u16, len: u16) -> Self {
         Self { addr, len }
     }
@@ -43,16 +46,20 @@ impl Chunk {
 pub struct Chunks(pub [Chunk; CHUNKS_MAX]);
 
 impl Chunks {
+    /// No chunk at all; not a valid row.
     pub const NONE: Self = Self([Chunk::new(0, 0); CHUNKS_MAX]);
 
+    /// A row of one chunk, `len` bytes from `addr`.
     pub const fn one(addr: u16, len: u16) -> Self {
         Self([Chunk::new(addr, len), Chunk::new(0, 0)])
     }
 
+    /// A row of chunk `a`, then chunk `b`.
     pub const fn two(a: Chunk, b: Chunk) -> Self {
         Self([a, b])
     }
 
+    /// Bytes in one row, the two lengths added.
     pub const fn row_bytes(&self) -> usize {
         self.0[0].len as usize + self.0[1].len as usize
     }
@@ -90,6 +97,7 @@ impl Chunks {
         [a0, a1, l0, l1, b0, b1, m0, m1]
     }
 
+    /// The inverse of [`to_le_bytes`](Self::to_le_bytes).
     pub const fn from_le_bytes(b: [u8; 4 * CHUNKS_MAX]) -> Self {
         let [a0, a1, l0, l1, b0, b1, m0, m1] = b;
         let w = u16::from_le_bytes;
@@ -103,7 +111,9 @@ impl Chunks {
 /// One TEL frame payload, split: the head and the rows.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct StreamFrame<'a> {
+    /// The frame's sequence number.
     pub seq: u8,
+    /// The LAST flag: no frame of this burst follows.
     pub last: bool,
     /// The first row's `sample_tick`, low 16 bits.
     pub tick: u16,
@@ -130,10 +140,12 @@ impl<'a> StreamFrame<'a> {
         })
     }
 
+    /// Rows in the frame.
     pub fn len(&self) -> usize {
         self.rows.len() / self.row_bytes
     }
 
+    /// True when the frame has no row. A parsed frame always has one.
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
