@@ -5,7 +5,7 @@
 
 use crate::wire::{self, Id, Inst};
 
-/// A frame under construction: `[0x00][ID][LEN][INST][payload][PAD?][crc][crc]`.
+/// A frame under construction: `[0x00][ID][LEN][INST][payload][crc][crc]`.
 ///
 /// Alignment matters twice over - the hardware CRC DMA reads halfwords from
 /// offset 0 (needs 2), and payload copies land at offset 4, so word

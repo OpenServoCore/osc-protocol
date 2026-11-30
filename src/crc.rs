@@ -27,7 +27,7 @@ pub fn osc_crc_byte(mut crc: u16, byte: u8) -> u16 {
     crc
 }
 
-/// osc-CRC-16 over `covered` (the frame bytes `ID .. PAD`; an anchor-inclusive
+/// osc-CRC-16 over `covered` (the frame bytes from `ID` through the last payload byte; an anchor-inclusive
 /// span with its leading `0x00` yields the same value).
 #[inline]
 pub fn osc_crc(covered: &[u8]) -> u16 {
@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(osc_crc(&[0x01, 0x03, 0x10]), 0xFC50);
         assert_eq!(osc_crc(&[0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01]), 0xB3B1);
         assert_eq!(osc_crc(&[0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00]), 0x7015);
-        assert_eq!(osc_crc(&[0x02, 0x07, 0x32, 0x00, 0x01, 0xAA, 0x00]), 0xD334);
+        assert_eq!(osc_crc(&[0x02, 0x06, 0x30, 0x00, 0x01, 0xAA]), 0x0D07);
     }
 
     #[test]
