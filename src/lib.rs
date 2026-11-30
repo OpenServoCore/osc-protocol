@@ -5,18 +5,18 @@
 //! sends instruction frames, and each servo that is addressed answers with a
 //! status frame. This crate is `no_std` and has no dependencies, so the same
 //! types work in a host tool and in the firmware on the servo's chip. It does
-//! no I/O and keeps no state. You can find the full protocol in the
+//! no I/O and keeps no state. The full protocol is described in the
 //! [osc-native protocol spec](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/osc-native-protocol.md).
 //!
 //! The crate only covers the parts of the protocol that every device on the
 //! bus shares. The baud rates a device offers, the layout of its register
 //! table and its limits, like the longest TEL row, are up to each device, and
-//! you define them in your own code.
+//! the code that uses the crate defines them.
 //!
 //! There is no streaming parser in this crate. A break marks the start of a
 //! frame, and the header says how long the frame is. So the code that drives
 //! the UART keeps the timing, and this crate only describes the bytes. It
-//! gives you `#[repr(C)]` views, the offset math and the osc-CRC-16.
+//! provides `#[repr(C)]` views, the offset math and the osc-CRC-16.
 //!
 //! # The frame
 //!
@@ -123,7 +123,7 @@
 //! ```
 //!
 //! The `examples` folder has a READ with its reply and a group read, as
-//! programs you can run with `cargo run --example`.
+//! programs that run with `cargo run --example`.
 //!
 //! # Design choices
 //!
@@ -137,7 +137,7 @@
 //! `crc::bitrev16` converts the result of a unit that works LSB-first.
 //!
 //! Nothing in the crate takes a lock or waits. Every function runs to
-//! completion on the bytes it is given, so you can call any of it from an
+//! completion on the bytes it is given, so any of it can be called from an
 //! interrupt handler.
 //!
 //! Where the types can hold a rule, they do. `Opcode`, `ResultCode` and
@@ -149,41 +149,44 @@
 //! builders return `None` when the payload does not fit the buffer or the
 //! 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
 //!
-//! Where a rule cannot be put in the types, I chose speed and flexibility over
-//! a runtime check. These are the rules you have to follow yourself:
+//! Where a rule cannot be put in the types, the crate takes speed and
+//! flexibility over a runtime check. These are the rules the caller has to
+//! follow:
 //!
-//! - `Header::from_anchor` is `unsafe`, and the pointer you give it must point
-//!   to 4 readable bytes that stay valid for the lifetime you pick.
-//! - `Header::validate` does not look at the anchor byte, so only read a header
-//!   at the byte where your receiver saw a break.
-//! - Check the header with `Header::validate` and the CRC before you parse the
-//!   payload, because the payload parsers only check its shape.
-//! - Call `Header::payload_len` and `wire::payload_len` only on a `LEN` of 3 or
-//!   more, because they subtract 3 without a check.
-//! - Choose the parser from the opcode and the flags yourself, for example
+//! - `Header::from_anchor` is `unsafe`, and the pointer the caller gives it
+//!   must point to 4 readable bytes that stay valid for the chosen lifetime.
+//! - `Header::validate` does not look at the anchor byte, so the caller reads a
+//!   header only at the byte where its receiver saw a break.
+//! - The caller checks the header with `Header::validate` and the CRC before
+//!   parsing the payload, because the payload parsers only check its shape.
+//! - `Header::payload_len` and `wire::payload_len` must only be called on a
+//!   `LEN` of 3 or more, because they subtract 3 without a check.
+//! - The caller chooses the parser from the opcode and the flags, for example
 //!   `GreadPerTarget` when PER_TARGET is set and `ProfileReq` when PROFILE is
 //!   set on a READ.
-//! - Make an `Id` from an untrusted byte with `Id::try_unicast` or check it
-//!   with `Id::is_valid`, because `Id::new` takes any byte.
-//! - Give `Inst::instruction` only the `Inst::FLAG_*` constants, because it
-//!   keeps all four low bits of `flags`, the reserved bit 1 included.
-//! - Keep the payload length you pass to `FrameBuf::finish` at most
-//!   `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with
+//! - An `Id` from an untrusted byte must be made with `Id::try_unicast` or
+//!   checked with `Id::is_valid`, because `Id::new` takes any byte.
+//! - The caller gives `Inst::instruction` only the `Inst::FLAG_*` constants,
+//!   because it keeps all four low bits of `flags`, the reserved bit 1
+//!   included.
+//! - The caller keeps the payload length it passes to `FrameBuf::finish` at
+//!   most `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with
 //!   `debug_assert`, and `wire::len_for` has the same limit.
-//! - Call `FrameBuf::finish` before `covered`, `set_crc`, `frame` or `seal`,
-//!   because they read `LEN` back from the buffer.
-//! - After you write through `FrameBuf::bytes_mut`, keeping the frame layout
-//!   correct is up to you.
-//! - Expect the servo, not the builder, to reject a bad address or an ID out of
-//!   range, because the builders only check the payload's shape.
-//! - Pass `uid_prefix_matches` the prefix that `EnumReq::parse` returned,
-//!   because a shorter prefix compares only the bytes it has.
-//! - Pass `StreamFrame::parse` the row length of the chunks the burst was armed
-//!   with (`Chunks::row_bytes`), because a TEL frame does not carry it.
-//! - Check a row against the device's limits before you send it, because
-//!   `Chunks::to_le_bytes` encodes any row.
-//! - Give `encode_stream_head` a buffer of at least `STREAM_HDR` bytes, because
-//!   it leaves a shorter one untouched without telling you.
+//! - `FrameBuf::finish` must come before `covered`, `set_crc`, `frame` or
+//!   `seal`, because they read `LEN` back from the buffer.
+//! - After a write through `FrameBuf::bytes_mut`, keeping the frame layout
+//!   correct is up to the caller.
+//! - A bad address or an ID out of range is rejected by the servo. The
+//!   builders do not reject it, because they only check the payload's shape.
+//! - The caller passes `uid_prefix_matches` the prefix that `EnumReq::parse`
+//!   returned, because a shorter prefix compares only the bytes it has.
+//! - The caller passes `StreamFrame::parse` the row length of the chunks the
+//!   burst was armed with (`Chunks::row_bytes`), because a TEL frame does not
+//!   carry it.
+//! - The caller checks a row against the device's limits before sending it,
+//!   because `Chunks::to_le_bytes` encodes any row.
+//! - The caller gives `encode_stream_head` a buffer of at least `STREAM_HDR`
+//!   bytes, because it leaves a shorter one untouched and reports nothing.
 //!
 //! # Features
 //!

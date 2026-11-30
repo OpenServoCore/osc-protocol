@@ -2,9 +2,9 @@
 
 osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. It has the frame layout, a payload builder and a parser for every instruction, the osc-CRC-16 and the TEL stream frames. It has no dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
 
-The crate only covers the parts of the protocol that every device on the bus shares. The baud rates a device offers, the layout of its register table and its limits, like the longest TEL row, are up to each device, and you define them in your own code.
+The crate only covers the parts of the protocol that every device on the bus shares. The baud rates a device offers, the layout of its register table and its limits, like the longest TEL row, are up to each device, and the code that uses the crate defines them.
 
-I built it for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
+It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
 ## Usage
 
@@ -15,7 +15,7 @@ The crate is not on crates.io yet, so add it as a git dependency:
 osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol", features = ["software-crc"] }
 ```
 
-Turn on `software-crc` for a host tool. On a chip with a CRC peripheral you can leave it off and write the CRC yourself.
+Turn on `software-crc` for a host tool. A chip with a CRC peripheral can leave it off and supply the CRC from that peripheral.
 
 ## Example
 
@@ -53,18 +53,18 @@ The `examples` folder has a READ with the servo's reply and a group read. Run th
 
 The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. The CRC can come from a hardware CRC unit through `FrameBuf::set_crc`, and `crc::bitrev16` converts the result of a unit that works LSB-first.
 
-Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so you can call any of it from an interrupt handler.
+Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so any of it can be called from an interrupt handler.
 
 Where the types can hold a rule, they do. `Opcode`, `ResultCode` and `MgmtOp` are enums, so they cannot hold a value the protocol does not define, and their `from_*` functions return `None` for any other byte. `frame::Reboot` takes the device's own rate type, so `Reboot::parse` returns `None` for a rate index the device does not have. Every payload parser returns `None` for a payload of the wrong shape, and the builders return `None` when the payload does not fit the buffer or the 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
 
-Where a rule cannot be put in the types, I chose speed and flexibility over a runtime check. Then there is a rule you have to follow yourself. These are the main ones:
+Where a rule cannot be put in the types, the crate takes speed and flexibility over a runtime check. Then there is a rule the caller has to follow. These are the main ones:
 
-- `Header::from_anchor` is `unsafe`, and the pointer you give it must point to 4 readable bytes that stay valid for the lifetime you pick.
-- Check the header with `Header::validate` and the CRC before you parse the payload, because the payload parsers only check its shape.
-- Call `Header::payload_len` and `wire::payload_len` only on a `LEN` of 3 or more, because they subtract 3 without a check.
-- Make an `Id` from an untrusted byte with `Id::try_unicast` or check it with `Id::is_valid`, because `Id::new` takes any byte.
-- Keep the payload length you pass to `FrameBuf::finish` at most `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with `debug_assert`, and `wire::len_for` has the same limit.
-- Call `FrameBuf::finish` before `covered`, `set_crc`, `frame` or `seal`, because they read `LEN` back from the buffer.
+- `Header::from_anchor` is `unsafe`, and the pointer the caller gives it must point to 4 readable bytes that stay valid for the chosen lifetime.
+- The caller checks the header with `Header::validate` and the CRC before parsing the payload, because the payload parsers only check its shape.
+- `Header::payload_len` and `wire::payload_len` must only be called on a `LEN` of 3 or more, because they subtract 3 without a check.
+- An `Id` from an untrusted byte must be made with `Id::try_unicast` or checked with `Id::is_valid`, because `Id::new` takes any byte.
+- The caller keeps the payload length it passes to `FrameBuf::finish` at most `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with `debug_assert`, and `wire::len_for` has the same limit.
+- `FrameBuf::finish` must come before `covered`, `set_crc`, `frame` or `seal`, because they read `LEN` back from the buffer.
 
 The crate docs have the full list under "Design choices".
 

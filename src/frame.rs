@@ -87,7 +87,7 @@ impl Header {
         wire::covered_len(self.len)
     }
 
-    /// Payload bytes, `LEN - 3`. Call it on a header that passed
+    /// Payload bytes, `LEN - 3`. It expects a header that passed
     /// [`validate`](Self::validate).
     #[inline]
     pub fn payload_len(&self) -> u8 {
