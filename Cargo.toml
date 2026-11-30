@@ -1,8 +1,14 @@
 [package]
-name    = "osc-protocol"
-version = "0.0.0"
-edition = "2024"
-license = "MIT OR Apache-2.0"
+name         = "osc-protocol"
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.92"
+license      = "MIT OR Apache-2.0"
+description  = "Builders and in-place parsers for osc-native servo bus frames. It takes no locks and has no dependencies."
+repository   = "https://github.com/OpenServoCore/osc-protocol"
+readme       = "README.md"
+keywords     = ["servo", "protocol", "uart", "embedded", "no-std"]
+categories   = ["embedded", "no-std", "encoding", "hardware-support"]
 
 [dev-dependencies]
 osc-protocol = { path = ".", features = ["software-crc"] }
