@@ -8,6 +8,11 @@
 //! no I/O and keeps no state. You can find the full protocol in the
 //! [osc-native protocol spec](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/osc-native-protocol.md).
 //!
+//! The crate only covers the parts of the protocol that every device on the
+//! bus shares. The baud rates a device offers, the layout of its register
+//! table and its limits, like the longest TEL row, are up to each device, and
+//! you define them in your own code.
+//!
 //! There is no streaming parser in this crate. A break marks the start of a
 //! frame, and the header says how long the frame is. So the code that drives
 //! the UART keeps the timing, and this crate only describes the bytes. It
@@ -44,7 +49,7 @@
 //!
 //! | Module | Part of the protocol |
 //! |---|---|
-//! | [`wire`] | IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, baud rates, length math and protocol constants |
+//! | [`wire`] | IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, length math and protocol constants |
 //! | [`frame`] | the received header and the payloads of READ, WRITE and MGMT |
 //! | [`group`] | the payloads of GREAD and GWRITE, in the uniform and the per-target form |
 //! | [`build`] | payload builders for every instruction, the encode side of `frame` and `group` |
@@ -135,9 +140,11 @@
 //! completion on the bytes it is given, so you can call any of it from an
 //! interrupt handler.
 //!
-//! Where the types can hold a rule, they do. `Opcode`, `ResultCode`, `MgmtOp`
-//! and `BaudRate` are enums, so they cannot hold a value the protocol does not
-//! define, and their `from_*` functions return `None` for any other byte. Every
+//! Where the types can hold a rule, they do. `Opcode`, `ResultCode` and
+//! `MgmtOp` are enums, so they cannot hold a value the protocol does not
+//! define, and their `from_*` functions return `None` for any other byte.
+//! `frame::Reboot` takes the device's own rate type, so `Reboot::parse`
+//! returns `None` for a rate index the device does not have. Every
 //! payload parser returns `None` for a payload of the wrong shape, and the
 //! builders return `None` when the payload does not fit the buffer or the
 //! 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
@@ -173,7 +180,7 @@
 //!   because a shorter prefix compares only the bytes it has.
 //! - Pass `StreamFrame::parse` the row length of the chunks the burst was armed
 //!   with (`Chunks::row_bytes`), because a TEL frame does not carry it.
-//! - Check a row with `Chunks::valid` before you send it, because
+//! - Check a row against the device's limits before you send it, because
 //!   `Chunks::to_le_bytes` encodes any row.
 //! - Give `encode_stream_head` a buffer of at least `STREAM_HDR` bytes, because
 //!   it leaves a shorter one untouched without telling you.

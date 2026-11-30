@@ -216,23 +216,22 @@ pub fn mgmt_enum(dst: &mut [u8], prefix_len: u8, prefix: &[u8; wire::UID_LEN]) -
 }
 
 /// MGMT REBOOT: `sub-op(1) mode(1)`, plus `baud(1)` into the bootloader.
-pub fn mgmt_reboot(dst: &mut [u8], reboot: Reboot) -> Option<usize> {
-    let total = match reboot {
-        Reboot::App => 2,
-        Reboot::Bootloader(_) => 3,
-    };
-    if cap(dst) < total {
-        return None;
-    }
-    dst[0] = MgmtOp::Reboot as u8;
+pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: Reboot<B>) -> Option<usize> {
     match reboot {
-        Reboot::App => dst[1] = Reboot::MODE_APP,
+        Reboot::App => {
+            let [op, mode] = dst.first_chunk_mut()?;
+            *op = MgmtOp::Reboot as u8;
+            *mode = Reboot::MODE_APP;
+            Some(2)
+        }
         Reboot::Bootloader(baud) => {
-            dst[1] = Reboot::MODE_BOOTLOADER;
-            dst[2] = baud.as_idx();
+            let [op, mode, rate] = dst.first_chunk_mut()?;
+            *op = MgmtOp::Reboot as u8;
+            *mode = Reboot::MODE_BOOTLOADER;
+            *rate = baud.into();
+            Some(3)
         }
     }
-    Some(total)
 }
 
 /// MGMT ASSIGN: `sub-op(1) uid(16) new_id(1)`. `new_id` range is the
@@ -266,7 +265,32 @@ mod tests {
     use crate::bytes::FrameBytes;
     use crate::frame::{AssignReq, CalReq, EnumReq, MgmtReq, ProfileReq, ReadReq, WriteReq};
     use crate::group;
-    use crate::wire::BaudRate;
+
+    /// A device's own rate type with three indexes, so it refuses index 3.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Rate {
+        Slow,
+        Mid,
+        Fast,
+    }
+
+    impl TryFrom<u8> for Rate {
+        type Error = ();
+        fn try_from(b: u8) -> Result<Self, ()> {
+            match b {
+                0 => Ok(Rate::Slow),
+                1 => Ok(Rate::Mid),
+                2 => Ok(Rate::Fast),
+                _ => Err(()),
+            }
+        }
+    }
+
+    impl From<Rate> for u8 {
+        fn from(r: Rate) -> u8 {
+            r as u8
+        }
+    }
 
     fn fb(b: &[u8]) -> FrameBytes<'_> {
         FrameBytes::from(b)
@@ -418,24 +442,47 @@ mod tests {
         assert_eq!(mgmt_cal(&mut b, 0, 8), None);
         assert_eq!(mgmt_cal(&mut b, 400, 0), None);
 
-        for r in [Reboot::App, Reboot::Bootloader(BaudRate::B2000000)] {
+        for r in [Reboot::App, Reboot::Bootloader(Rate::Fast)] {
             let n = mgmt_reboot(&mut b, r).unwrap();
             let m = MgmtReq::parse(fb(&b[..n])).unwrap();
             assert_eq!(m.op, MgmtOp::Reboot);
+            assert_eq!(Reboot::parse(m.args), Some(r));
+        }
+        for r in [Reboot::App, Reboot::Bootloader(0xA5u8)] {
+            let n = mgmt_reboot(&mut b, r).unwrap();
+            let m = MgmtReq::parse(fb(&b[..n])).unwrap();
             assert_eq!(Reboot::parse(m.args), Some(r));
         }
     }
 
     #[test]
     fn reboot_args_name_the_mode_and_the_bootloader_rate() {
-        assert_eq!(Reboot::parse(fb(&[0])), Some(Reboot::App));
+        assert_eq!(Reboot::<Rate>::parse(fb(&[0])), Some(Reboot::App));
         assert_eq!(
-            Reboot::parse(fb(&[1, 3])),
-            Some(Reboot::Bootloader(BaudRate::B3000000))
+            Reboot::parse(fb(&[1, 2])),
+            Some(Reboot::Bootloader(Rate::Fast))
         );
-        for bad in [&[][..], &[1], &[1, 4], &[0, 0], &[2, 0], &[1, 3, 0]] {
-            assert_eq!(Reboot::parse(fb(bad)), None, "{bad:?}");
+        for bad in [&[][..], &[1], &[1, 3], &[0, 0], &[2, 0], &[1, 2, 0]] {
+            assert_eq!(Reboot::<Rate>::parse(fb(bad)), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn reboot_with_plain_u8_takes_any_index() {
+        let mut b = [0u8; 4];
+        assert_eq!(mgmt_reboot(&mut b, Reboot::Bootloader(0xFFu8)), Some(3));
+        assert_eq!(b[..3], [MgmtOp::Reboot as u8, 1, 0xFF]);
+        assert_eq!(mgmt_reboot(&mut b, Reboot::<u8>::App), Some(2));
+        assert_eq!(b[..2], [MgmtOp::Reboot as u8, 0]);
+        assert_eq!(
+            Reboot::<u8>::parse(fb(&[1, 0xFF])),
+            Some(Reboot::Bootloader(0xFF))
+        );
+        assert_eq!(Reboot::<u8>::parse(fb(&[0])), Some(Reboot::App));
+        for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
+            assert_eq!(Reboot::<u8>::parse(fb(bad)), None, "{bad:?}");
+        }
+        assert_eq!(mgmt_reboot(&mut b[..2], Reboot::Bootloader(1u8)), None);
     }
 
     #[test]

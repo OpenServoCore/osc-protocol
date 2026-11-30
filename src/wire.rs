@@ -61,66 +61,6 @@ impl Id {
     }
 }
 
-/// Operational baud: four rates, default 1M. Recovery is the rescue
-/// break's job, so no crawl-speed fallback exists. The discriminant
-/// IS the `baud_rate_idx` config register value - wire ABI, do not reorder.
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
-pub enum BaudRate {
-    /// 500 000 baud.
-    #[default]
-    B500000 = 0,
-    /// 1 000 000 baud.
-    B1000000 = 1,
-    /// 2 000 000 baud.
-    B2000000 = 2,
-    /// 3 000 000 baud.
-    B3000000 = 3,
-}
-
-impl BaudRate {
-    /// The rescue rate: the option floor, entered only via rescue
-    /// break - volatile, config register untouched.
-    pub const RESCUE: Self = Self::B500000;
-
-    /// The rate index, the `baud_rate_idx` register value.
-    pub const fn as_idx(self) -> u8 {
-        self as u8
-    }
-
-    /// The rate in baud.
-    pub const fn as_hz(self) -> u32 {
-        match self {
-            BaudRate::B500000 => 500_000,
-            BaudRate::B1000000 => 1_000_000,
-            BaudRate::B2000000 => 2_000_000,
-            BaudRate::B3000000 => 3_000_000,
-        }
-    }
-
-    /// `None` unless `hz` is a catalog rate exactly.
-    pub const fn from_hz(hz: u32) -> Option<Self> {
-        match hz {
-            500_000 => Some(BaudRate::B500000),
-            1_000_000 => Some(BaudRate::B1000000),
-            2_000_000 => Some(BaudRate::B2000000),
-            3_000_000 => Some(BaudRate::B3000000),
-            _ => None,
-        }
-    }
-
-    /// `None` unless `idx` is `0..=3`.
-    pub const fn from_idx(idx: u8) -> Option<Self> {
-        match idx {
-            0 => Some(BaudRate::B500000),
-            1 => Some(BaudRate::B1000000),
-            2 => Some(BaudRate::B2000000),
-            3 => Some(BaudRate::B3000000),
-            _ => None,
-        }
-    }
-}
-
 /// Instruction opcode, `INST` bits `[6:4]`. `0x0` is invalid.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -341,12 +281,6 @@ impl Inst {
 /// Max payload bytes; sized so the largest frame fits whole in the ring.
 pub const MAX_PAYLOAD: u8 = 252;
 
-/// Default response deadline: chain reclaim + host timeout, not a reply-time prescription.
-/// Covers a servo's turnaround and the pauses inside its reply while its
-/// control loop runs at a higher priority than the bus, up to the published
-/// capacity.
-pub const DEFAULT_RESPONSE_DEADLINE_US: u16 = 1000;
-
 /// Byte-times of ring silence that kill a parked partial frame with
 /// no break behind it, servo-side. Hosts pace one after garble as margin for
 /// servos without the break stamp; a later break ends the junk on its own.
@@ -355,6 +289,10 @@ pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 /// Rescue pulse: the servo sampler declares rescue at this much
 /// continuous dominant low; hosts send ~1 ms for sampler-jitter margin.
 pub const RESCUE_PULSE_MIN_US: u32 = 300;
+
+/// The rescue rate in baud. A rescue break switches a device to this rate
+/// from any configured rate.
+pub const RESCUE_BAUD_HZ: u32 = 500_000;
 
 /// UID field width in bytes: UUID-width, fixed. A chip fills it
 /// LSB-first from its silicon ID and zero-pads the tail (the V006's 96-bit
@@ -386,10 +324,6 @@ pub fn stream_last(inst: Inst, payload: FrameBytes<'_>) -> bool {
 /// of its chunks ([`crate::tel::Chunks`]). The row count is implicit in
 /// `LEN`; see [`crate::tel::StreamFrame`].
 pub const STREAM_HDR: usize = 4;
-
-/// The servo's batch: rows per frame, the burst's last frame fewer. Hosts
-/// take the count from `LEN`, never from this.
-pub const STREAM_SAMPLES_MAX: usize = 16;
 
 /// Bit-times per character on the wire: start, 8 data, stop.
 pub const CHAR_BIT_TIMES: u32 = 10;
@@ -434,16 +368,6 @@ pub const fn covered_len(len: u8) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn baud_from_hz_takes_catalog_rates_only() {
-        for idx in 0..4 {
-            let rate = BaudRate::from_idx(idx).unwrap();
-            assert_eq!(BaudRate::from_hz(rate.as_hz()), Some(rate));
-        }
-        assert_eq!(BaudRate::from_hz(993_103), None);
-        assert_eq!(BaudRate::from_hz(0), None);
-    }
 
     #[test]
     fn id_classification() {

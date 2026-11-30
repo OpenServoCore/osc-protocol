@@ -1,21 +1,12 @@
-//! TEL rows (osc-servo): a row is the bytes of up to two chunks of
-//! the control table at their table layout, copied whole each control
-//! tick, and a burst streams at one rate only.
+//! TEL stream frames and the chunk list a burst is armed with. A row is the
+//! bytes of up to two chunks of the device's table, copied whole each control
+//! tick. The device sets its own limits on a row and the rates a burst
+//! streams at, so this module does not check them.
 
-use crate::wire::{self, BaudRate};
-
-/// The one rate a burst streams at: a frame of 16 rows of
-/// [`ROW_BYTES_MAX`] clears the wire inside its batch's ticks.
-pub const BAUD: BaudRate = BaudRate::B3000000;
-
-/// The longest row: the chunks' total, bytes.
-pub const ROW_BYTES_MAX: usize = 12;
+use crate::wire;
 
 /// Chunks a row copies.
 pub const CHUNKS_MAX: usize = 2;
-
-/// Table bytes a chunk may cover: `[0, TABLE_BYTES)`.
-pub const TABLE_BYTES: u16 = 1024;
 
 /// One run of table bytes a row carries: `len` bytes from `addr`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -30,13 +21,6 @@ impl Chunk {
     /// `len` bytes from `addr`.
     pub const fn new(addr: u16, len: u16) -> Self {
         Self { addr, len }
-    }
-
-    /// Even ends, inside the table, at most a row.
-    const fn fits(&self) -> bool {
-        (self.addr | self.len) & 1 == 0
-            && self.len as usize <= ROW_BYTES_MAX
-            && self.addr as u32 + self.len as u32 <= TABLE_BYTES as u32
     }
 }
 
@@ -62,13 +46,6 @@ impl Chunks {
     /// Bytes in one row, the two lengths added.
     pub const fn row_bytes(&self) -> usize {
         self.0[0].len as usize + self.0[1].len as usize
-    }
-
-    /// A row a burst arms with: each chunk even and inside the table, the
-    /// first one nonempty, the row at most [`ROW_BYTES_MAX`].
-    pub const fn valid(&self) -> bool {
-        let [a, b] = self.0;
-        a.len != 0 && a.fits() && b.fits() && self.row_bytes() <= ROW_BYTES_MAX
     }
 
     /// Where table bytes `[addr, addr + width)` ride in a row: their offset,
@@ -174,21 +151,6 @@ pub fn encode_stream_head(stream_seq: u8, last: bool, tick: u16, buf: &mut [u8])
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chunks_admit_even_rows_inside_the_table() {
-        assert!(Chunks::one(0x228, 12).valid());
-        assert!(Chunks::two(Chunk::new(0x224, 6), Chunk::new(0x23E, 2)).valid());
-        assert!(Chunks::one(TABLE_BYTES - 2, 2).valid());
-        assert!(!Chunks::NONE.valid(), "no row");
-        assert!(!Chunks::two(Chunk::new(0, 0), Chunk::new(0x224, 2)).valid());
-        assert!(!Chunks::one(0x225, 2).valid(), "odd addr");
-        assert!(!Chunks::one(0x224, 3).valid(), "odd len");
-        assert!(!Chunks::one(0x224, 14).valid(), "over the row");
-        assert!(!Chunks::two(Chunk::new(0x224, 8), Chunk::new(0x244, 6)).valid());
-        assert!(!Chunks::one(TABLE_BYTES - 2, 4).valid(), "past the table");
-        assert!(!Chunks::one(u16::MAX - 1, 2).valid());
-    }
 
     #[test]
     fn offsets_find_a_field_inside_one_chunk() {
