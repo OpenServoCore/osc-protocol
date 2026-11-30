@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+The first release.
+
+- `wire`: IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, frame length math and the protocol constants.
+- `frame`: the received header with its checks, and parsers for the READ, READ+PROFILE, WRITE and MGMT payloads (ENUM, ASSIGN, REBOOT and CAL args). `Reboot` takes the device's own rate type.
+- `group`: GREAD and GWRITE payload views in the uniform and the per-target form, profile reads included.
+- `build`: a payload builder for every instruction.
+- `reply`: `FrameBuf`, the buffer a frame is built in.
+- `bytes`: `FrameBytes`, a frame's bytes as up to two slices.
+- `crc`: osc-CRC-16 (CRC-16/ARC) and `bitrev16`.
+- `tel`: the TEL frame parser, the stream head encoder and the chunk list a burst is armed with.
+- Features `software-crc` and `fn-align` (nightly).
+- The protocol spec, in the `docs` folder.
