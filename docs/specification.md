@@ -575,7 +575,8 @@ mixed rates onto one rate.
 A servo measures only an unbroken low. Any high level on the line, such
 as the stop bit of a character, starts the measure again. A servo does
 not measure its own transmission, and while it transmits it does not see
-a pulse. The rescue break therefore recovers a wrong configuration, and
+a pulse. It also does not see one while a SAVE or a FACTORY stalls it
+(sec 8.4). The rescue break therefore recovers a wrong configuration, and
 it cannot stop a servo that never stops sending.
 
 A pulse may be repeated, because a servo at the rescue rate stays there.
