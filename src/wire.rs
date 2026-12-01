@@ -315,7 +315,7 @@ pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 /// servo never switches to the rescue rate on a shorter low, and it always
 /// switches on an unbroken low of 800 us or more. A host sends at least
 /// 1 ms.
-pub const RESCUE_PULSE_MIN_US: u32 = 300;
+pub const RESCUE_PULSE_MIN_US: u32 = 250;
 
 /// The rescue rate in baud. A rescue break switches a device to this rate
 /// from any configured rate.
