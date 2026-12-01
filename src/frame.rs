@@ -257,7 +257,7 @@ pub struct AssignReq<'a> {
     /// The 16-byte UID of the servo to assign.
     pub uid: FrameBytes<'a>,
     /// The ID it takes. Its range is checked by the servo, not here.
-    pub new_id: u8,
+    pub new_id: Id,
 }
 
 impl<'a> AssignReq<'a> {
@@ -269,7 +269,7 @@ impl<'a> AssignReq<'a> {
         }
         Some(AssignReq {
             uid: args.sub(0, wire::UID_LEN)?,
-            new_id: args.u8_at(wire::UID_LEN)?,
+            new_id: Id::new(args.u8_at(wire::UID_LEN)?),
         })
     }
 }
@@ -509,14 +509,14 @@ mod tests {
             AssignReq::parse(fb(&args)),
             Some(AssignReq {
                 uid: fb(&args[..16]),
-                new_id: 7
+                new_id: Id::new(7)
             })
         );
         assert_eq!(
             AssignReq::parse(FrameBytes::new(&args[..9], &args[9..])),
             Some(AssignReq {
                 uid: fb(&args[..16]),
-                new_id: 7
+                new_id: Id::new(7)
             })
         );
         assert_eq!(AssignReq::parse(fb(&args[..16])), None);
