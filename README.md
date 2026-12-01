@@ -41,7 +41,7 @@ let h = Header::from_bytes(frame[..Header::SIZE].try_into().unwrap());
 assert_eq!(h.validate(), Ok(()));
 let covered = h.covered_len();
 let sent = u16::from_le_bytes([frame[covered], frame[covered + 1]]);
-assert_eq!(crc::osc_crc(&frame[..covered]), sent);
+assert_eq!(crc::checksum(&frame[..covered]), sent);
 let req = ReadReq::parse(FrameBytes::from(&frame[Header::SIZE..covered])).unwrap();
 assert_eq!((req.addr, req.count), (0x0200, 8));
 ```
