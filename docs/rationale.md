@@ -59,7 +59,7 @@ Each element of a chain is a complete status frame with its own CRC, and its bre
 
 A slot follows the chain by frame ends, and a frame's end is known from its `LEN`. No slot infers anything from timing, and a waiting slot does not check the CRC of the frames ahead of it, so following a chain takes a servo little work.
 
-A DXL chain stops at the first servo that does not answer. Here the reclaim window passes the turn on, and the result code tells the host which replies came after a gap. The window counts from the moment a slot is ready, because every servo on the bus works through the same traffic. All of them can be late together while the difference between neighbors stays small. The window waits for the break and not for the end of the frame, so one RESPONSE_DEADLINE fits every rate. A frame takes longer at a low rate, and the lead to its break does not.
+A DXL chain stops at the first servo that does not answer. Here the next servo reclaims after RESPONSE_DEADLINE, and its result code tells the host that the reply came after a gap. The wait counts from the moment a slot is ready, because every servo on the bus works through the same traffic. All of them can be late together while the difference between neighbors stays small. The wait is for the break and not for the end of the frame, so one RESPONSE_DEADLINE fits every rate. A frame takes longer at a low rate, and the lead to its break does not.
 
 ## Timing
 
