@@ -2,6 +2,8 @@
 //! payload parsers. Layout only - the
 //! chip owns the ring and its cursor; these borrow into it.
 
+use core::fmt;
+
 use crate::bytes::FrameBytes;
 use crate::wire::{self, Id, Inst, MgmtOp};
 
@@ -17,6 +19,18 @@ pub enum FrameError {
     /// An instruction frame with opcode 0.
     BadOpcode,
 }
+
+impl fmt::Display for FrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FrameError::ShortLen => "LEN is below 3",
+            FrameError::BadId => "ID is neither a unicast address nor broadcast",
+            FrameError::BadOpcode => "an instruction frame with opcode 0",
+        })
+    }
+}
+
+impl core::error::Error for FrameError {}
 
 /// The four fixed bytes at a frame anchor: the break's `0x00` ring byte, then
 /// `ID`, `LEN`, `INST`. All fields are `u8`-transparent, so the struct

@@ -4,7 +4,7 @@
 /// Frame ID byte. `0x01..=0xF9` unicast, `0xFE` broadcast; `0x00`/`0xFF` and
 /// `0xFA..=0xFD` never address a servo on the wire.
 #[repr(transparent)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u8);
 
 impl Id {
@@ -61,7 +61,7 @@ impl Id {
 
 /// Instruction opcode, `INST` bits `[6:4]`. `0x0` is invalid.
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Opcode {
     /// PING: no payload, the reply carries the model number and the
     /// firmware version.
@@ -101,7 +101,7 @@ impl Opcode {
 /// `Stream` marks a servo-initiated TEL burst frame (not a command ack), so
 /// parsers split the two without state.
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ResultCode {
     /// The instruction was carried out.
@@ -148,7 +148,7 @@ impl ResultCode {
 
 /// MGMT sub-op, payload byte 0.
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MgmtOp {
     /// ENUM: find servos by UID prefix.
@@ -186,7 +186,7 @@ impl MgmtOp {
 /// Every bit pattern is representable; validity comes from the typed
 /// accessors.
 #[repr(transparent)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Inst(u8);
 
 impl Inst {
@@ -293,6 +293,14 @@ impl Inst {
 
 /// Max payload bytes; sized so the largest frame fits whole in the ring.
 pub const MAX_PAYLOAD: u8 = 252;
+
+/// Bytes of the largest frame in a buffer, the anchor byte included. A
+/// [`FrameBuf`](crate::buf::FrameBuf) of this size holds any frame.
+pub const MAX_FRAME: usize = footprint(len_for(MAX_PAYLOAD));
+
+/// The reply gap in microseconds: a reply starts at least this long after
+/// the end of the frame it answers, at every baud rate.
+pub const REPLY_GAP_US: u32 = 12;
 
 /// Byte-times of ring silence that kill a parked partial frame with
 /// no break behind it, servo-side. Hosts pace one after garble as margin for
@@ -479,6 +487,7 @@ mod tests {
         // Largest frame.
         assert_eq!(len_for(MAX_PAYLOAD), 255);
         assert_eq!(footprint(255), 258);
+        assert_eq!(MAX_FRAME, 258);
         assert_eq!(covered_len(255), 256);
     }
 
