@@ -566,11 +566,11 @@ needs no bit rate, and a pin held low is enough at the host. It therefore
 reaches a servo whose rate is unknown, and one pulse brings a bus of
 mixed rates onto one rate.
 
-A servo measures only an unbroken low. Traffic never reads as a rescue
-pulse, whatever its bytes, and neither does the servo's own transmission.
-A servo that is transmitting does not see a pulse. The rescue break
-therefore recovers a wrong configuration, and it cannot stop a servo that
-never stops sending.
+A servo measures only an unbroken low. Any high level on the line, such
+as the stop bit of a character, starts the measure again. A servo does
+not measure its own transmission, and while it transmits it does not see
+a pulse. The rescue break therefore recovers a wrong configuration, and
+it cannot stop a servo that never stops sending.
 
 A pulse may be repeated, because a servo at the rescue rate stays there.
 The recovery is a rescue break, then traffic at 0.5 M that writes the
