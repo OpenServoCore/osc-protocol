@@ -331,14 +331,13 @@ pub const STREAM_HDR: usize = 4;
 /// Bit-times per character on the wire: start, 8 data, stop.
 pub const CHAR_BIT_TIMES: u32 = 10;
 
-/// The law break a trigger spins out: a bracketed 9-bit `0x00` through its
-/// stop bit.
-pub const LAW_BREAK_BIT_TIMES: u32 = 11;
+/// Bit-times a break takes on the wire: 10 low, then the stop bit.
+pub const BREAK_BIT_TIMES: u32 = 11;
 
-/// TX-buffer alignment byte at offset 0: keeps the hardware CRC feed
-/// halfword-aligned and even; a CRC no-op (leading zero, init = 0). Not part
-/// of the wire checksum definition.
-pub const ALIGN_BYTE: u8 = 0x00;
+/// The anchor byte at offset 0 of a frame in a buffer. A receiver gets it
+/// from the break, and a send buffer holds it in the break's place. It does
+/// not change the CRC.
+pub const ANCHOR_BYTE: u8 = 0x00;
 
 /// `LEN` for a `p`-byte payload: `INST + payload + CRC` = `3 + p`.
 /// Caller keeps `p <= MAX_PAYLOAD`.
