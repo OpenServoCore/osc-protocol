@@ -21,9 +21,11 @@ pub enum FrameError {
 /// `ID`, `LEN`, `INST`. All fields are `u8`-transparent, so the struct
 /// is four bytes at alignment 1 and any bit pattern is a valid `Header`.
 #[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The break's `0x00` byte, or the alignment byte in a send buffer.
-    pub brk: u8,
+    /// The anchor byte: the break's `0x00` in a receive buffer, and
+    /// [`wire::ANCHOR_BYTE`] in a send buffer.
+    pub anchor: u8,
     /// The address byte.
     pub id: Id,
     /// `INST` + payload + CRC bytes.
@@ -306,7 +308,7 @@ mod tests {
     #[test]
     fn header_over_ping_vector() {
         let h = Header::from_bytes(&[0x00, 0x01, 0x03, 0x10]);
-        assert_eq!(h.brk, 0x00);
+        assert_eq!(h.anchor, 0x00);
         assert_eq!(h.id, Id::new(1));
         assert_eq!(h.len, 3);
         assert_eq!(h.inst.opcode(), Some(Opcode::Ping));
