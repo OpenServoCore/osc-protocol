@@ -65,9 +65,9 @@ ends.
 - **Slot.** The word has three uses, and each is named with its
   qualifier: a profile slot (sec 4.2), a chain slot (sec 5) and an ENUM
   reply slot (sec 8.2).
-- **Turn, reclaim.** In a status chain a turn is one slot's place in the
-  order of replies. A reclaim passes the turn of a servo that stays
-  silent (sec 5).
+- **Reclaim.** In a status chain, the slot behind a servo that stays
+  silent reclaims: it answers after RESPONSE_DEADLINE and marks its
+  status `predecessor-silent` (sec 5).
 - **Reply gap, turnaround, RESPONSE_DEADLINE.** The timing terms of
   sec 6. The readiness lag is in sec 7.
 - **Control tick.** One cycle of a device's control loop. TEL rows are
@@ -366,7 +366,7 @@ The result codes:
 | 4        | `validation`         | the rules of a field reject the value                           |
 | 5        | `busy`               | the device cannot take the request now                          |
 | 6        | `limit`              | the reply would be larger than a frame (sec 4.1)                |
-| 7        | `predecessor-silent` | a servo ahead in a status chain did not answer (sec 5). The status still carries this servo's data |
+| 7        | `predecessor-silent` | the servo ahead of this one in a status chain did not answer (sec 5). The status still carries this servo's data |
 | 8        | `hardware`           | a hardware fault kept the device from carrying it out           |
 | 9        | `stream`             | a TEL burst frame (sec 4.4). Not an error and not a reply       |
 | 10 to 31 | reserved             |                                                                 |
@@ -462,34 +462,29 @@ servo follows the chain by the status frames it sees on the wire:
 
 - Slot 0 answers the GREAD like a unicast read, at least the reply gap
   after the end of the instruction (sec 6).
-- Slot k > 0 waits for k turns, one per slot ahead of it. A turn passes
-  when a status frame (`INST` bit 7 set) ends on the wire, or when its
-  reclaim window runs out (below). When the last turn passes with a
-  status, slot k starts its reply one reply gap after the end of that
-  status. When the last turn passes by reclaim, slot k starts at once.
+- Slot k > 0 counts the status frames (`INST` bit 7 set) on the wire
+  since the GREAD. When the status of slot k-1 ends, slot k starts its
+  reply one reply gap later.
 - A status ends where its `LEN` says, and nothing is inferred from
   timing. A waiting slot takes only that end from the status and does not
   check its CRC. In a uniform GREAD without PROFILE every reply has a
   known size, so a waiting slot checks the `LEN`. A status ahead of it is
   either the span the GREAD reads or a nack with an empty payload
-  (sec 4.3). A status with any other `LEN` is a dropped frame and passes
-  no turn, which leaves the turn to the reclaim. A servo that waits in no
+  (sec 4.3). A status with any other `LEN` is a dropped frame and is not
+  counted, which leaves the slot to the reclaim. A servo that waits in no
   slot checks the CRC of a status like that of any frame.
-- **Reclaim.** A waiting slot gives each turn a window of
-  RESPONSE_DEADLINE for the break of that turn's status. The window
-  starts when the status is due. That is one reply gap after the end of
-  the frame ahead of it, or at once when the turn ahead of it passed by
-  reclaim. The window of the first turn starts no earlier than the moment
-  the slot is ready, which is when it has dispatched the GREAD. If no
-  break arrives in the window, the turn passes by reclaim. A slot that
-  saw a turn pass by reclaim sends its status with the result code
-  `predecessor-silent`, and the status still carries its data. The host
-  sees both the gap and the code.
-- The window covers only the time up to the break. Once a break arrives,
-  the servo ahead is alive, and the window is suspended for the wire time
+- **Reclaim.** Slot k waits RESPONSE_DEADLINE for the break of the status
+  ahead of it. The wait starts at the later of two moments. One is the
+  moment that status is due. The other is the moment slot k is ready,
+  which is when it has dispatched the GREAD or has seen the status before
+  that one end. If no break arrives in that time, slot k reclaims. It
+  sends its own status with the result code `predecessor-silent`, and the
+  status still carries its data. The host sees both the gap and the code.
+- The wait covers only the time up to the break. Once the break arrives,
+  the servo ahead is alive, and the wait is suspended for the wire time
   of the largest frame plus RESPONSE_DEADLINE. A status that ends in that
-  time passes the turn. A frame that is garbled or stalls lets the
-  suspended window run out, and the turn passes by reclaim.
+  time continues the chain. A frame that is garbled or stalls lets the
+  suspended wait run out, and slot k reclaims.
 - A nack keeps the chain going. Only silence leads to a reclaim.
 
 Each element of a chain is a complete status frame with its own CRC.
