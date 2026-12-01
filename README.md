@@ -71,7 +71,6 @@ The crate docs have the full list under "Design choices".
 ## Features
 
 - `software-crc` adds `FrameBuf::seal`, which computes the CRC in software and writes it into the frame.
-- `fn-align` (nightly) aligns the hot group payload parsers to 4 bytes. It is for chips where the time to fetch a function depends on where it starts.
 
 No feature is on by default.
 
@@ -81,7 +80,7 @@ The protocol is described in the [osc-native protocol spec](https://github.com/O
 
 ## Toolchain
 
-It builds on stable Rust 1.92 or newer. Only the `fn-align` feature needs a nightly compiler.
+It builds on stable Rust 1.92 or newer.
 
 ## Status
 
