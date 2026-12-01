@@ -104,6 +104,7 @@ impl Opcode {
 /// parsers split the two without state.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResultCode {
     /// The instruction was carried out.
     Ok = 0,
@@ -150,6 +151,7 @@ impl ResultCode {
 /// MGMT sub-op, payload byte 0.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MgmtOp {
     /// ENUM: find servos by UID prefix.
     Enum = 0x01,
