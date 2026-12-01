@@ -1,36 +1,37 @@
-//! osc-native TX frame buffer: one halfword-aligned scratch that both servo
-//! statuses and host instructions encode into. The literal `0x00` at offset 0
-//! is the CRC prefix - the CRC-engine DMA reads from offset 0, the UART TX DMA
-//! from offset 1.
+//! The buffer a frame is built in. A servo builds its status frames in one,
+//! and a host its instructions.
 
+use crate::build::Error;
+use crate::crc;
 use crate::wire::{self, Id, Inst};
 
-/// A frame under construction: `[0x00][ID][LEN][INST][payload][crc][crc]`.
+/// A frame under construction: `[0x00][ID][LEN][INST][payload][CRC][CRC]`.
+/// That is the layout of a received frame, with the `0x00` at offset 0
+/// standing for the break. `N` is the largest frame the buffer holds, the
+/// `0x00` byte included.
 ///
-/// Alignment matters twice over - the hardware CRC DMA reads halfwords from
-/// offset 0 (needs 2), and payload copies land at offset 4, so word
-/// alignment lets `copy_from_slice` word-copy from word-aligned sources
-/// instead of byte-looping. `N` bounds the largest frame this buffer can
-/// hold; the finished `LEN` is read back from `bytes[2]`, so the struct stays
-/// just the array.
+/// The buffer is aligned to 4 bytes, for a chip whose CRC unit or DMA reads
+/// it in words.
 #[repr(C, align(4))]
+#[derive(Debug)]
 pub struct FrameBuf<const N: usize> {
     bytes: [u8; N],
 }
 
 impl<const N: usize> FrameBuf<N> {
-    /// Smallest layout is the empty-payload frame: prefix + header + CRC.
+    /// Bytes of a frame with an empty payload: the `0x00` byte, `ID`, `LEN`,
+    /// `INST` and the CRC.
     const MIN: usize = 6;
 
-    /// A zeroed buffer. An `N` below 6 fails to compile.
+    /// A zeroed buffer. An `N` below 6 fails to build.
     #[inline]
     pub const fn new() -> Self {
         const { assert!(N >= Self::MIN) }
         Self { bytes: [0; N] }
     }
 
-    /// Lay down the fixed prefix; `LEN` (byte 2) stays a placeholder until
-    /// [`finish`](Self::finish). `inst` is written as-is.
+    /// Writes the `0x00` byte, `ID` and `INST`. `LEN` stays 0 until
+    /// [`finish`](Self::finish).
     #[inline]
     pub fn start(&mut self, id: Id, inst: Inst) {
         self.bytes[0] = wire::ALIGN_BYTE;
@@ -39,63 +40,48 @@ impl<const N: usize> FrameBuf<N> {
         self.bytes[3] = inst.0;
     }
 
-    /// The payload region, leaving room for the CRC.
+    /// The payload region, which leaves room for the CRC.
     #[inline]
     pub fn payload_mut(&mut self) -> &mut [u8] {
         &mut self.bytes[4..N - 2]
     }
 
-    /// Seal the layout for a `p`-byte payload: write `LEN`. CRC bytes are
-    /// filled by [`set_crc`](Self::set_crc).
+    /// Writes `LEN` for a payload of `payload_len` bytes and returns the
+    /// frame, which still needs its CRC. `NoRoom` when the payload is over
+    /// [`wire::MAX_PAYLOAD`] or does not fit `N`.
     #[inline]
-    pub fn finish(&mut self, p: u8) {
-        debug_assert!(p <= wire::MAX_PAYLOAD);
-        debug_assert!((p as usize) <= N - 6);
-        self.bytes[2] = wire::len_for(p);
+    pub fn finish(&mut self, payload_len: usize) -> Result<Unsealed<'_>, Error> {
+        if payload_len > wire::MAX_PAYLOAD as usize {
+            return Err(Error::NoRoom);
+        }
+        let frame = self
+            .bytes
+            .get_mut(..Self::MIN + payload_len)
+            .ok_or(Error::NoRoom)?;
+        frame[2] = wire::len_for(payload_len as u8);
+        Ok(Unsealed { frame })
     }
 
-    /// CRC-covered span `[0, covered_len)` - valid after `finish`.
-    #[inline]
-    pub fn covered(&self) -> &[u8] {
-        &self.bytes[..wire::covered_len(self.bytes[2])]
-    }
-
-    /// Write the little-endian CRC into the two bytes after the covered span.
-    #[inline]
-    pub fn set_crc(&mut self, crc: u16) {
-        let end = wire::covered_len(self.bytes[2]);
-        self.bytes[end..end + 2].copy_from_slice(&crc.to_le_bytes());
-    }
-
-    /// The whole frame `[0, footprint)`. The chip's UART DMA sends `frame()[1..]`
-    /// and the CRC DMA reads `frame()` from offset 0.
+    /// The bytes that `LEN` names, from the `0x00` byte to the CRC. This is
+    /// the whole frame once [`finish`](Self::finish) has run and the CRC is
+    /// set. A sender puts a break on the wire and then `frame()[1..]`.
     #[inline]
     pub fn frame(&self) -> &[u8] {
-        &self.bytes[..wire::footprint(self.bytes[2])]
+        let end = wire::footprint(self.bytes[2]).min(N);
+        &self.bytes[..end]
     }
 
-    /// Raw storage - escape hatch for the chip driver's zero-copy tail layout,
-    /// where the buffer holds only header and CRC tail around an externally
-    /// streamed payload. Layout invariants become the caller's.
+    /// The raw storage, for a driver that lays the frame out by itself.
     #[inline]
     pub fn bytes(&self) -> &[u8; N] {
         &self.bytes
     }
 
-    /// Mutable counterpart of [`bytes`](Self::bytes); same contract.
+    /// The raw storage, mutable. After a write through it, keeping the
+    /// frame layout correct is up to the caller.
     #[inline]
     pub fn bytes_mut(&mut self) -> &mut [u8; N] {
         &mut self.bytes
-    }
-
-    /// Computes the CRC over the covered span in software, stores it and
-    /// returns the frame. A chip with a CRC peripheral calls
-    /// [`set_crc`](Self::set_crc) with its own result instead.
-    #[inline]
-    pub fn seal(&mut self) -> &[u8] {
-        let crc = crate::crc::osc_crc(self.covered());
-        self.set_crc(crc);
-        self.frame()
     }
 }
 
@@ -103,6 +89,43 @@ impl<const N: usize> Default for FrameBuf<N> {
     #[inline]
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A finished frame that still needs its CRC. [`FrameBuf::finish`] returns
+/// it.
+#[derive(Debug)]
+#[must_use = "the frame has no CRC until `seal` or `set_crc` is called"]
+pub struct Unsealed<'a> {
+    frame: &'a mut [u8],
+}
+
+impl<'a> Unsealed<'a> {
+    /// The bytes the CRC covers, from the `0x00` byte through the payload.
+    /// A hardware CRC unit is fed these.
+    #[inline]
+    pub fn covered(&self) -> &[u8] {
+        let end = self.frame.len().saturating_sub(2);
+        &self.frame[..end]
+    }
+
+    /// Writes `crc` little-endian after the covered bytes and returns the
+    /// frame.
+    #[inline]
+    pub fn set_crc(self, crc: u16) -> &'a [u8] {
+        if let Some(tail) = self.frame.last_chunk_mut::<2>() {
+            *tail = crc.to_le_bytes();
+        }
+        self.frame
+    }
+
+    /// Computes the CRC in software, writes it and returns the frame. A
+    /// chip with a CRC unit calls [`set_crc`](Self::set_crc) with its own
+    /// result instead.
+    #[inline]
+    pub fn seal(self) -> &'a [u8] {
+        let crc = crc::osc_crc(self.covered());
+        self.set_crc(crc)
     }
 }
 
@@ -116,8 +139,10 @@ mod tests {
     fn ping_vector() {
         let mut b = FrameBuf::<16>::new();
         b.start(Id::new(1), Inst::instruction(Opcode::Ping, 0));
-        b.finish(0);
-        assert_eq!(b.seal(), &[0x00, 0x01, 0x03, 0x10, 0x50, 0xFC]);
+        assert_eq!(
+            b.finish(0).unwrap().seal(),
+            &[0x00, 0x01, 0x03, 0x10, 0x50, 0xFC]
+        );
     }
 
     #[test]
@@ -128,9 +153,8 @@ mod tests {
         pl[..2].copy_from_slice(&0x0180u16.to_le_bytes());
         pl[2] = 0x2C;
         pl[3] = 0x01;
-        b.finish(4);
         assert_eq!(
-            b.seal(),
+            b.finish(4).unwrap().seal(),
             &[0x00, 0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01, 0xB1, 0xB3]
         );
     }
@@ -142,9 +166,8 @@ mod tests {
         let pl = b.payload_mut();
         pl[..2].copy_from_slice(&0x0200u16.to_le_bytes());
         pl[2..4].copy_from_slice(&8u16.to_le_bytes());
-        b.finish(4);
         assert_eq!(
-            b.seal(),
+            b.finish(4).unwrap().seal(),
             &[0x00, 0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00, 0x15, 0x70]
         );
     }
@@ -156,8 +179,7 @@ mod tests {
         let pl = b.payload_mut();
         pl[..2].copy_from_slice(&0x0100u16.to_le_bytes());
         pl[2] = 0xAA;
-        b.finish(3);
-        let frame = b.seal();
+        let frame = b.finish(3).unwrap().seal();
         assert_eq!(frame[3], 0x30);
         assert_eq!(
             frame,
@@ -166,11 +188,59 @@ mod tests {
     }
 
     #[test]
+    fn finish_refuses_a_payload_that_does_not_fit() {
+        let mut b = FrameBuf::<16>::new();
+        b.start(Id::new(1), Inst::instruction(Opcode::Ping, 0));
+        assert_eq!(b.payload_mut().len(), 10);
+        assert_eq!(b.finish(11).err(), Some(Error::NoRoom));
+        assert_eq!(b.finish(10).unwrap().seal().len(), 16);
+
+        // The payload limit holds in a buffer with more room.
+        let mut big = FrameBuf::<300>::new();
+        big.start(Id::new(1), Inst::instruction(Opcode::Write, 0));
+        assert_eq!(big.finish(253).err(), Some(Error::NoRoom));
+        assert_eq!(big.finish(252).unwrap().seal().len(), 258);
+        assert_eq!(big.frame().len(), 258);
+        assert_eq!(big.frame()[2], 255);
+    }
+
+    #[test]
+    fn smallest_buffer_holds_an_empty_frame() {
+        let mut b = FrameBuf::<6>::new();
+        b.start(Id::new(1), Inst::instruction(Opcode::Ping, 0));
+        assert!(b.payload_mut().is_empty());
+        assert_eq!(b.finish(1).err(), Some(Error::NoRoom));
+        assert_eq!(
+            b.finish(0).unwrap().seal(),
+            &[0x00, 0x01, 0x03, 0x10, 0x50, 0xFC]
+        );
+    }
+
+    #[test]
+    fn set_crc_takes_a_crc_from_outside() {
+        let mut b = FrameBuf::<16>::new();
+        b.start(Id::new(1), Inst::instruction(Opcode::Ping, 0));
+        let f = b.finish(0).unwrap();
+        assert_eq!(f.covered(), &[0x00, 0x01, 0x03, 0x10]);
+        assert_eq!(f.set_crc(0xFC50), &[0x00, 0x01, 0x03, 0x10, 0x50, 0xFC]);
+        assert_eq!(b.frame(), &[0x00, 0x01, 0x03, 0x10, 0x50, 0xFC]);
+    }
+
+    #[test]
+    fn frame_never_reads_past_the_buffer() {
+        let mut b = FrameBuf::<8>::new();
+        b.start(Id::new(1), Inst::instruction(Opcode::Ping, 0));
+        // Before `finish`, `LEN` is 0 and there is no frame yet.
+        assert_eq!(b.frame().len(), 3);
+        b.bytes_mut()[2] = 0xFF;
+        assert_eq!(b.frame().len(), 8);
+    }
+
+    #[test]
     fn status_frame_round_trips() {
         let mut b = FrameBuf::<16>::new();
         b.start(Id::new(7), Inst::status(ResultCode::Ok, false));
-        b.finish(0);
-        let frame = b.seal();
+        let frame = b.finish(0).unwrap().seal();
 
         let h = Header::from_bytes(frame[..4].try_into().unwrap());
         assert_eq!(h.id, Id::new(7));
