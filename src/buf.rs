@@ -37,7 +37,7 @@ impl<const N: usize> FrameBuf<N> {
         self.bytes[0] = wire::ANCHOR_BYTE;
         self.bytes[1] = id.as_byte();
         self.bytes[2] = 0;
-        self.bytes[3] = inst.0;
+        self.bytes[3] = inst.as_byte();
     }
 
     /// The payload region, which leaves room for the CRC.

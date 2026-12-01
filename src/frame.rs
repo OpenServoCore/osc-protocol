@@ -519,7 +519,12 @@ mod tests {
 
     #[test]
     fn status_frame_validates() {
-        let bytes = [0x00, 0x07, 0x03, Inst::status(ResultCode::Ok, false).0];
+        let bytes = [
+            0x00,
+            0x07,
+            0x03,
+            Inst::status(ResultCode::Ok, false).as_byte(),
+        ];
         let h = Header::from_bytes(&bytes);
         assert!(h.inst.is_status());
         assert_eq!(h.inst.opcode(), None);
