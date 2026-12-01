@@ -12,4 +12,4 @@ The first release.
 - `bytes`: `FrameBytes`, a frame's bytes as up to two slices.
 - `crc`: osc-CRC-16 (CRC-16/ARC) and `bitrev16`.
 - `tel`: the TEL frame parser, the stream head and the chunk list a burst is armed with.
-- The guide, the protocol specification and its rationale, in the `docs` folder.
+- The guide, the protocol specification, its rationale and the hardware notes, in the `docs` folder.

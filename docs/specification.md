@@ -532,6 +532,9 @@ Each element of a chain is a complete status frame with its own CRC.
   ready (sec 5), and it can be ready up to 5 ms after the end of the
   GREAD, because of the traffic it still has to work through.
 
+Note: [hardware.md](hardware.md) describes hardware that meets these
+requirements, for a host and for a servo.
+
 Note: a low of 300 µs or more can switch a servo to the rescue rate, and
 one of 800 µs or more always does (sec 8.1). A break that host software
 times, such as one from a serial port's break call, is far longer than
