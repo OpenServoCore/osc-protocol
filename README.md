@@ -78,10 +78,6 @@ The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the
 | [The rationale](docs/rationale.md) | Why the protocol is built the way it is. Not normative. |
 | [Hardware](docs/hardware.md) | What a microcontroller and the wiring need in order to implement the protocol. Not normative. |
 
-## Status
-
-The crate is pre-1.0 and its API can still change. [CHANGELOG.md](CHANGELOG.md) lists what each release has.
-
 ## Contributing
 
 Bug reports and pull requests are welcome on [GitHub](https://github.com/OpenServoCore/osc-protocol). CI runs these on every pull request, and they can be run locally first:
