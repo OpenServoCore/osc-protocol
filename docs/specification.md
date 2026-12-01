@@ -535,7 +535,7 @@ Each element of a chain is a complete status frame with its own CRC.
 Note: [hardware.md](hardware.md) describes hardware that meets these
 requirements, for a host and for a servo.
 
-Note: a low of 300 µs or more can switch a servo to the rescue rate, and
+Note: a low of 250 µs or more can switch a servo to the rescue rate, and
 one of 800 µs or more always does (sec 8.1). A break that host software
 times, such as one from a serial port's break call, is far longer than
 that and cannot start a frame.
@@ -561,9 +561,9 @@ the sub-op, and its args follow:
 The rescue break is a long low that tells a servo to switch its UART to
 the rescue rate of 0.5 M, at any configured rate. Three lengths bound it:
 
-- A servo never switches on a low shorter than 300 µs.
+- A servo never switches on a low shorter than 250 µs.
 - A servo always switches on an unbroken low of 800 µs or more. Between
-  300 µs and 800 µs it may do either.
+  250 µs and 800 µs it may do either.
 - A host sends a pulse of at least 1 ms.
 
 The switch is volatile. The ID stays, no register changes and nothing is

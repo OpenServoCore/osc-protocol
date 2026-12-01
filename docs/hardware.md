@@ -11,7 +11,7 @@ The UART has to send a break of exactly 10 bit-times (sec 3). There are two ways
 - **A 9-bit character.** The UART is switched to 9 data bits, sends one `0x00` and is switched back. The start bit and the 9 data bits make 10 low bit-times, and the stop bit follows.
 - **A break generator.** Many UARTs have a "send break" bit. It can be used only when it sends 10 bit-times. Some generators send a longer low, and those of the first implementation's chips send about 14 bit-times. Receivers accept that as a break, but it is not the break a sender is required to send.
 
-A break that software times does not work. A serial port's break call on a computer holds the line low for far longer than 300 µs, which switches every servo to the rescue rate (sec 8.1). A computer therefore reaches the bus through a microcontroller, as the adapter of the first implementation does.
+A break that software times does not work. A serial port's break call on a computer holds the line low for far longer than 250 µs, which switches every servo to the rescue rate (sec 8.1). A computer therefore reaches the bus through a microcontroller, as the adapter of the first implementation does.
 
 ## Finding the break in the received bytes
 

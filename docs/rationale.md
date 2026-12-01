@@ -69,7 +69,7 @@ Nothing else is scheduled. A servo replies when it is ready, and RESPONSE_DEADLI
 
 ## The management plane
 
-**Rescue break.** A pulse on the line needs no bit rate, so it reaches a servo whose rate is unknown and brings a bus of mixed rates onto one rate. A servo can detect the pulse by sampling its pin, with no extra hardware. A servo that samples cannot time the low exactly, which is why the specification gives it a band from 300 µs to 800 µs and has the host send 1 ms.
+**Rescue break.** A pulse on the line needs no bit rate, so it reaches a servo whose rate is unknown and brings a bus of mixed rates onto one rate. A servo can detect the pulse by sampling its pin, with no extra hardware. A servo that samples cannot time the low exactly, which is why the specification gives it a band from 250 µs to 800 µs and has the host send 1 ms. The lower bound leaves room for a servo whose clock runs fast, because a servo that needs rescue may not be trimmed.
 
 **UID.** The field is 16 bytes because chips carry unique IDs of 64, 96 or 128 bits and a wire format outlives a chip. The zero padding sits at the tail and costs an enumeration nothing. The walk goes only as deep as the bits where two UIDs differ, and chips of one type differ in the low bits. PING does not return the UID because PING is the most frequent check on the bus and the UID would add 16 bytes to it.
 
