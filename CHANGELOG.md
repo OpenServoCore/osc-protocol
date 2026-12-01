@@ -5,7 +5,7 @@
 The first release.
 
 - `wire`: IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, frame length math and the protocol constants.
-- `frame`: the received header with its checks, and parsers for the READ, READ+PROFILE, WRITE and MGMT payloads (ENUM, ASSIGN, REBOOT and CAL args). `Reboot` takes the device's own rate type.
+- `frame`: the received header with its checks, and parsers for the READ, READ+PROFILE, WRITE and MGMT payloads (ENUM, ASSIGN, REBOOT and CAL args). `RebootReq` takes the device's own rate type.
 - `group`: GREAD and GWRITE payload views in the uniform and the per-target form, profile reads included.
 - `build`: a payload builder for every instruction.
 - `buf`: `FrameBuf`, the buffer a frame is built in.

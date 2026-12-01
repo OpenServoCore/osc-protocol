@@ -142,7 +142,7 @@
 //! Where the types can hold a rule, they do. `Opcode`, `ResultCode` and
 //! `MgmtOp` are enums, so they cannot hold a value the protocol does not
 //! define, and their `from_*` functions return `None` for any other byte.
-//! `frame::Reboot` takes the device's own rate type, so `Reboot::parse`
+//! `frame::RebootReq` takes the device's own rate type, so `RebootReq::parse`
 //! returns `None` for a rate index the device does not have. Every
 //! payload parser returns `None` for a payload of the wrong shape, and the
 //! builders return a `build::Error` when the payload does not fit the buffer
