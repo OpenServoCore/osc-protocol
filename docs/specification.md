@@ -22,8 +22,8 @@ documentation states them:
   limits on a row (sec 4.4), RESPONSE_DEADLINE (sec 6), the applied clock
   trim (sec 8.3) and its alarms (sec 4.3)
 - the rates at which it streams TEL bursts (sec 4.4)
-- the traffic it serves within RESPONSE_DEADLINE (sec 6) and its readiness
-  lag in a chain (sec 7)
+- the traffic it serves within RESPONSE_DEADLINE and the readiness lag
+  (sec 6)
 - how long its SAVE and FACTORY stall (sec 8.4)
 - its bootloader and the traffic of a firmware update (sec 8.6)
 
@@ -68,8 +68,8 @@ ends.
 - **Reclaim.** In a status chain, the slot behind a servo that stays
   silent reclaims: it answers after RESPONSE_DEADLINE and marks its
   status `predecessor-silent` (sec 5).
-- **Reply gap, turnaround, RESPONSE_DEADLINE.** The timing terms of
-  sec 6. The readiness lag is in sec 7.
+- **Reply gap, turnaround, RESPONSE_DEADLINE, readiness lag.** The
+  timing terms of sec 6.
 - **Control tick.** One cycle of a device's control loop. TEL rows are
   taken once per control tick (sec 4.4).
 - **Row, chunk, burst.** The terms of the telemetry stream (sec 4.4).
@@ -495,6 +495,7 @@ Each element of a chain is a complete status frame with its own CRC.
 | ----------------------- | ------------------------------------------------------- |
 | reply gap               | 12 µs after the end of a frame, at every rate           |
 | RESPONSE_DEADLINE       | stored by each device, one value at all rates           |
+| readiness lag           | at most 5 ms from the end of a GREAD                    |
 | break length (sent)     | exactly 10 bit-times (sec 3)                            |
 | gap between host frames | none required. Back-to-back host frames are legal       |
 
@@ -510,6 +511,9 @@ Each element of a chain is a complete status frame with its own CRC.
 - **Turnaround.** The time from the end of an instruction on the wire to
   the fall of the status break. It has no budget of its own and is
   checked against RESPONSE_DEADLINE.
+- **Readiness lag.** A servo is ready for its chain slot (sec 5) within
+  5 ms of the end of the GREAD, under traffic up to the capacity the
+  device states. A host allows 5 ms for it (sec 7).
 - **Pauses.** A reply may pause between its bytes. Each pause is shorter
   than the starve horizon (sec 3.4).
 
@@ -523,11 +527,10 @@ Each element of a chain is a complete status frame with its own CRC.
 - The host schedules the bus. One instruction or one chain is
   outstanding at a time. The timeout for a reply is RESPONSE_DEADLINE
   plus the time of the reply frame. A chain adds, per chain slot, the
-  larger of RESPONSE_DEADLINE and the readiness lag of the servos. The
+  larger of RESPONSE_DEADLINE and the readiness lag of 5 ms (sec 6). The
   successor of a silent slot reclaims one RESPONSE_DEADLINE after it is
-  ready (sec 5), and it is ready later than the end of the GREAD by the
-  traffic it still has to work through. Each device states its readiness
-  lag.
+  ready (sec 5), and it can be ready up to 5 ms after the end of the
+  GREAD, because of the traffic it still has to work through.
 
 Note: a low of 300 µs or more can switch a servo to the rescue rate, and
 one of 800 µs or more always does (sec 8.1). A break that host software
