@@ -534,9 +534,10 @@ Each element of a chain is a complete status frame with its own CRC.
   traffic it still has to work through. Each device states its readiness
   lag.
 
-Note: a low of 300 µs or more is a rescue pulse (sec 8.1). A break that
-host software times, such as one from a serial port's break call, is far
-longer than that and cannot start a frame.
+Note: a low of 300 µs or more can switch a servo to the rescue rate, and
+one of 800 µs or more always does (sec 8.1). A break that host software
+times, such as one from a serial port's break call, is far longer than
+that and cannot start a frame.
 
 ## 8. Management plane
 
@@ -556,22 +557,29 @@ the sub-op, and its args follow:
 
 ### 8.1 Rescue break
 
-A low of 300 µs or more, at any configured rate, tells a servo to switch
-its UART to the rescue rate of 0.5 M. The switch is volatile. The ID
-stays, no register changes and nothing is stored. A reboot returns the
-servo to its configured rate. The pulse needs no bit rate, and a pin held
-low is enough at the host. It therefore reaches a servo whose rate is
-unknown, and one pulse brings a bus of mixed rates onto one rate.
+The rescue break is a long low that tells a servo to switch its UART to
+the rescue rate of 0.5 M, at any configured rate. Three lengths bound it:
 
-A servo switches only on a low that is unbroken for 300 µs. Traffic never
-reads as a rescue pulse, whatever its bytes, and neither does the servo's
-own transmission. A servo that is transmitting does not see a pulse. The
-rescue break therefore recovers a wrong configuration, and it cannot
-stop a servo that never stops sending.
+- A servo never switches on a low shorter than 300 µs.
+- A servo always switches on an unbroken low of 800 µs or more. Between
+  300 µs and 800 µs it may do either.
+- A host sends a pulse of at least 1 ms.
 
-A host sends a pulse of about 1 ms. A pulse may be repeated, because a
-servo at the rescue rate stays there. The recovery is a rescue break,
-then traffic at 0.5 M that writes the right rate, then a SAVE (sec 8.4).
+The switch is volatile. The ID stays, no register changes and nothing is
+stored. A reboot returns the servo to its configured rate. The pulse
+needs no bit rate, and a pin held low is enough at the host. It therefore
+reaches a servo whose rate is unknown, and one pulse brings a bus of
+mixed rates onto one rate.
+
+A servo measures only an unbroken low. Traffic never reads as a rescue
+pulse, whatever its bytes, and neither does the servo's own transmission.
+A servo that is transmitting does not see a pulse. The rescue break
+therefore recovers a wrong configuration, and it cannot stop a servo that
+never stops sending.
+
+A pulse may be repeated, because a servo at the rescue rate stays there.
+The recovery is a rescue break, then traffic at 0.5 M that writes the
+right rate, then a SAVE (sec 8.4).
 
 ### 8.2 UID enumeration and ID assignment
 
