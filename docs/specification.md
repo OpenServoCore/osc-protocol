@@ -27,51 +27,98 @@ documentation states them:
 - how long its SAVE and FACTORY stall (sec 8.4)
 - its bootloader and the traffic of a firmware update (sec 8.6)
 
+Sections are cited as "sec N.N". A range written `a..=b` includes both
+ends.
+
+### 1.1 Terms
+
+- **Host, servo, device.** The host is the end that schedules every
+  exchange. A servo is any addressable device that responds, with or
+  without a motor. "Device" means either.
+- **Low, high.** The line idles high. Low is the level a transmitter
+  pulls it to.
+- **Rate.** The bit rate in baud. "0.5 M" is 500 000 baud.
+- **Bit-time, byte-time.** A bit-time is the length of one bit at the
+  current rate. A byte-time is 10 bit-times, the length of one character.
+- **Break.** A low of 10 bit-times or more (sec 3). A bare break is a
+  break with no frame behind it. Implementations call the break of
+  exactly 10 bit-times, which a sender sends, the law break.
+- **Anchor.** The `0x00` byte a UART receives for a break. The codec
+  crate counts the offsets of a frame from it (sec 3.1).
+- **Frame, instruction, status.** A frame is a break and the bytes from
+  `ID` to the CRC (sec 3.1). An instruction is a frame from the host. A
+  status is a frame from a servo.
+- **Unicast, broadcast.** A unicast frame carries the ID of one servo. A
+  broadcast frame carries `0xFE` and is for every servo.
+- **Ack, nack.** An ack is a status with the result code `OK` and no
+  payload. A nack is a status with an error result code (sec 4.3).
+- **Candidate.** The bytes behind a break, until a receiver accepts them
+  as a frame or drops them (sec 3.4).
+- **Starve horizon.** 64 byte-times with no byte received. A receiver
+  then drops an incomplete candidate (sec 3.4).
+- **Control table, field, span.** The control table is the registers of
+  a device as one flat array of bytes. A field is one register in it. A
+  span is a run of its bytes, given by an address and a count.
+- **Uniform, PER_TARGET.** The two forms of a group instruction. The
+  uniform form has one address and one count for every listed servo. The
+  PER_TARGET form has its own for each servo.
+- **Slot.** The word has three uses, and each is named with its
+  qualifier: a profile slot (sec 4.2), a chain slot (sec 5) and an ENUM
+  reply slot (sec 8.2).
+- **Turn, reclaim.** In a status chain a turn is one slot's place in the
+  order of replies. A reclaim passes the turn of a servo that stays
+  silent (sec 5).
+- **Reply gap, turnaround, RESPONSE_DEADLINE.** The timing terms of
+  sec 6. The readiness lag is in sec 7.
+- **Control tick.** One cycle of a device's control loop. TEL rows are
+  taken once per control tick (sec 4.4).
+- **Row, chunk, burst.** The terms of the telemetry stream (sec 4.4).
+- **Train.** The breaks a host sends behind a CAL (sec 8.3).
+- **Torque.** Torque is on while a servo drives its motor.
+- **UID.** The unique 16-byte identifier of a device (sec 8.2).
+
 ## 2. Physical layer
 
-Single-wire half-duplex TTL bus, 3.3 V, idle high. A character is one
-start bit, 8 data bits with the least significant first, no parity and
-one stop bit. There are two bus roles, and the names mean the roles: the **host**
-is the end that schedules every exchange, and a **servo** is any
-addressable device that responds. A device that is not a motor, such as
-a sensor node, speaks the servo role unchanged. The host schedules the
-bus so that one device transmits at a time. ENUM is the one exception
-(sec 8.2).
+The bus is one wire, half-duplex, at 3.3 V TTL levels, and it idles high.
+A character is one start bit, 8 data bits with the least significant
+first, no parity and one stop bit.
 
-- **Drive discipline**: a servo transmits open-drain. It only ever pulls
-  the line low and never drives it high, transmitting included. A pull-up
-  at the host end holds the line high. A host may drive its own frames
-  push-pull, and then releases the line within the reply gap (sec 6) after
+The host schedules the bus so that one device transmits at a time. ENUM
+is the one exception (sec 8.2).
+
+- **Drive discipline.** A servo transmits open-drain. It pulls the line
+  low and never drives it high, also while it transmits. A pull-up at the
+  host end holds the line high. A host may drive its own frames
+  push-pull. It then releases the line within the reply gap (sec 6) after
   the end of its frame. No device drives the line high while it is idle.
-- **Own transmission**: a device does not take its own transmission as
+- **Own transmission.** A device does not take its own transmission as
   received traffic. Whether its receiver is off while it sends, or it
   drops what it hears of itself, is up to the device.
-- **Baud**: each device stores its operational rate, and the device decides
-  which rates it offers. A device that cannot be reached at its rate is
-  recovered with the rescue break (sec 8.1). A servo needs no crystal. The
-  host's clock is the reference of the bus (sec 8.3), so the host is
+- **Rate.** Each device stores its operational rate and decides which
+  rates it offers. A device that cannot be reached at its rate is
+  recovered with the rescue break (sec 8.1). A servo needs no crystal.
+  The host's clock is the reference of the bus (sec 8.3), so the host is
   crystal-clocked.
-- **Rescue baud**: 0.5 M on every device, whatever rates it offers.
-  Entered only via rescue break (sec 8.1).
+- **Rescue rate.** 0.5 M on every device, whatever rates it offers. A
+  device enters it only through the rescue break (sec 8.1).
 
 ## 3. Framing
 
-A frame is delimited by a **UART break**. **Protocol law: a transmitted
-break is exactly 10 bit-times low - one character time.** The shape is
-one `0x00` character with 9 data bits: start + 9 data lows = 10 low
-bit-times, then a stop bit. Data cannot forge it, because every character
-has a high stop bit within 10 bit-times of its start, so the longest low
-in data is 9 bit-times. There is no sync header and no byte stuffing, and
-a payload may hold any bytes. Both ends transmit the law shape.
+A frame starts with a break. A transmitted break is exactly 10 bit-times
+low, which is one character time. Its shape is one `0x00` character with
+9 data bits. A start bit and 9 low data bits make 10 low bit-times, and a
+stop bit follows. Data cannot imitate a break, because every character
+has a high stop bit within 10 bit-times of its start. The longest low in
+data is therefore 9 bit-times. There is no sync header and no byte
+stuffing, and a payload may hold any bytes. A host and a servo send the
+same break.
 
-**Receivers stay length-tolerant**:
+A receiver is tolerant of the length of a break:
 
 - A low of 10 bit-times or more is one break, whatever its length. A
   longer break, a rescue pulse (sec 8.1) and a low from a line fault are
   each one break.
 - A low of 9 bit-times or less is never a break.
-- A framing error in the middle of a frame does not stop reception
-  (sec 3.4).
 
 Note: both lengths are in the sender's bit-times, and an open-drain line
 rises slowly, so a receiver sees every low a little longer than it was
@@ -86,41 +133,38 @@ Both directions use one shape:
 BREAK | ID | LEN | INST | payload[0..p] | CRC_lo | CRC_hi
 ```
 
-- `ID` - 1 byte. `0x01..0xF9` unicast, `0xFE` broadcast, `0x00`/`0xFF`
-  never valid, `0xFA..0xFD` reserved. In status frames, `ID` is the
-  responder's ID.
-- `LEN` - u8: count of bytes following it (`INST` + payload + CRC =
-  `3 + p`, any value ≥ 3). The frame ends `LEN` bytes after the `LEN`
-  byte, so its end is known two bytes in. Max payload is 252 bytes
-  (sec 4.1), so the largest frame is a break and 257 bytes: 258
-  byte-times on the wire, the break counted as one. A corrupted `LEN`
-  cannot stall a receiver: the frame fails CRC at its computed end, and
-  any later break starts a new frame, inside the span the frame claims
-  too.
-- `INST` - bit 7: `0` = instruction, `1` = status. There is no status
-  opcode. Instructions: bits [6:4] opcode, bits [3:0] flags (sec 4).
-  Status: bits [6:2] result code, bit 1 reserved (0), bit 0 = ALERT
-  (sec 4.3).
-- `CRC` - little-endian osc-CRC-16 (sec 3.2) over the frame bytes
-  `ID .. payload`.
+- `ID` is 1 byte. `0x01..=0xF9` is a unicast address and `0xFE` is
+  broadcast. `0x00` and `0xFF` are never valid, and `0xFA..=0xFD` are
+  reserved. In a status, `ID` is the ID of the servo that sends it.
+- `LEN` is 1 byte. It counts the bytes that follow it, which are `INST`,
+  the payload and the CRC, so `LEN = 3 + p`. Any value of 3 or more is
+  valid. The frame ends `LEN` bytes after the `LEN` byte, so its end is
+  known two bytes in. The payload is at most 252 bytes (sec 4.1). The
+  largest frame is therefore a break and 257 bytes, which take 258
+  byte-times on the wire with the break counted as one.
+- `INST` is 1 byte. Bit 7 is 0 in an instruction and 1 in a status, and
+  there is no status opcode. An instruction has its opcode in bits [6:4]
+  and its flags in bits [3:0] (sec 4). A status has its result code in
+  bits [6:2], a reserved bit 1 that is 0, and ALERT in bit 0 (sec 4.3).
+- `CRC` is the osc-CRC-16 (sec 3.2) of the bytes from `ID` to the end of
+  the payload, low byte first.
 
 Note: a UART delivers a break as one `0x00` byte ahead of `ID`. This
 document counts the bytes of a frame from `ID`. The codec crate counts
-from that `0x00` byte, which it calls the anchor, so its largest frame is
-258 bytes.
+from that `0x00` byte, the anchor, so its largest frame is 258 bytes.
 
 ### 3.2 osc-CRC-16
 
-The covered bytes are **the frame bytes `ID, LEN, INST, payload`** -
-`3 + p` bytes, in wire order. Over that span:
+The CRC covers the frame bytes `ID`, `LEN`, `INST` and the payload, which
+are `3 + p` bytes, in wire order.
 
-**CRC-16/ARC**: poly `0x8005` reflected (table form `0xA001`), init
-`0x0000`, reflected input and output, no output XOR. Check value:
-`crc("123456789") = 0xBB3D`. Any catalog implementation of CRC-16/ARC
-gives it, with no prefix and no byte swap.
+It is CRC-16/ARC: polynomial `0x8005` reflected (table form `0xA001`),
+initial value `0x0000`, reflected input and output, no output XOR. The
+check value is `crc("123456789") = 0xBB3D`. Any catalog implementation of
+CRC-16/ARC gives it, with no prefix and no byte swap.
 
-Note: a leading `0x00` does not change this CRC, so a CRC taken from the
-break's `0x00` byte on has the same value.
+Note: a leading `0x00` does not change this CRC, so a CRC that starts at
+the anchor has the same value.
 
 Test vectors (covered bytes → CRC):
 
@@ -128,20 +172,20 @@ Test vectors (covered bytes → CRC):
 01 03 10                 → 0xFC50  (PING id 1)
 05 07 30 80 01 2C 01     → 0xB3B1  (WRITE id 5, addr 0x0180, data 2C 01)
 03 07 20 00 02 08 00     → 0x7015  (READ id 3, addr 0x0200, count 8)
-02 06 30 00 01 AA        → 0x0D07  (WRITE id 2, addr 0x0100, data AA; p=3)
+02 06 30 00 01 AA        → 0x0D07  (WRITE id 2, addr 0x0100, data AA)
 ```
 
 ### 3.3 Resync
 
 A receiver drops a frame that fails its CRC, a frame whose header is not
-valid (a `LEN` under 3, an `ID` or an `INST` that is never valid), and a
-frame that is cut short. It then waits for the next break. Every break is
-a point where reception starts again, so a framing error in the middle of
-a frame costs that frame (the CRC rejects it) and no frame after it. A
-break with no frame behind it is harmless: a receiver drops it. What a
-line fault may and may not tell a receiver is in sec 3.4.
+valid, and a frame that is cut short. A header is not valid when its
+`LEN` is under 3 or its `ID` or `INST` is a value that is never valid. The
+receiver then waits for the next break. Every break is a point where
+reception starts again, so a fault inside a frame costs that frame and no
+frame after it. A bare break is harmless, and a receiver drops it. What a
+receiver may conclude from a line fault is in sec 3.4.
 
-### 3.4 Fault contract (normative)
+### 3.4 Fault contract
 
 This section says what a receiver concludes from a faulty line and what
 it never concludes. It binds every implementation, whatever its UART.
@@ -151,27 +195,29 @@ A receiver has two kinds of signal, and they have different roles:
 - **A break starts a frame.** Sec 3 says which low is a break. One low is
   one break, whatever its length. A device's own break is not a received
   break.
-- **A character error is not an event.** A framing error, a noise error
-  or an overrun that a UART reports on a character changes nothing.
-  Reception does not stop or restart on it, and no decision follows from
-  it: no frame is accepted, dropped or delayed because of it. A device
-  may count such errors as a measure of line noise.
+- **A character error is not an event.** A UART can report a framing
+  error, a noise error or an overrun on a character. Such a report
+  changes nothing. Reception does not stop or restart on it, and no
+  decision follows from it. No frame is accepted, dropped or delayed
+  because of it. A device may count the reports as a measure of line
+  noise.
 
 A line fault therefore shows only where the data is checked. A corrupted
-byte fails the CRC of its frame: the frame is dropped with no reply, and
+byte fails the CRC of its frame. The frame is dropped with no reply, and
 the host times out and retries. A noise byte between two frames is junk
 that the next break ends. A corrupted `LEN` points at a wrong end, and
-the frame fails its header check or its CRC there.
+the frame fails its CRC there. It cannot stall a receiver, because any
+later break starts a new frame, also inside the span the frame claims.
 
-The contract:
+The contract has four rules:
 
 - **A frame is accepted by its header check and its CRC, and by nothing
-  else.** The bytes behind a break stay a candidate until then. A
-  candidate is dropped for one of four reasons only: its CRC fails at the
-  end its `LEN` gives, its header is not valid, a later break lies inside
-  the span it claims (a frame never contains a break), or the starve
-  horizon passes. The starve horizon is 64 byte-times with no byte
-  received while the candidate is incomplete.
+  else.** Until then the bytes behind a break are a candidate. A
+  candidate is dropped for one of four reasons only. Its header is not
+  valid. Its CRC fails at the end its `LEN` gives. A later break lies
+  inside the span it claims, because a frame never contains a break. Or
+  the starve horizon passes, which is 64 byte-times with no byte received
+  while the candidate is incomplete.
 - **Positions come from the received data.** Where a frame starts in the
   received bytes comes from the bytes themselves, or from a position that
   hardware records in the byte stream at the moment of the break. It
@@ -179,60 +225,67 @@ The contract:
   break, which is later by an unknown time. A recorded break position
   only ends candidates. It never accepts one.
 - **Times come from the received data.** A device times what it sends
-  from the wire: a reply from the end of the frame it answers (sec 6), a
-  chain slot from the end of the status ahead of it (sec 5). It works out
-  that end from the bytes received and the bytes still due at the bit
-  rate, and never from the moment its software served a break. A servo
-  that measures a CAL train times each break by a hardware capture
-  (sec 8.3).
+  from the wire. A reply is timed from the end of the frame it answers
+  (sec 6), and a chain slot from the end of the status ahead of it
+  (sec 5). The device works out that end from the bytes received and the
+  bytes still due at the bit rate. It never takes it from the moment its
+  software served a break. A servo that measures a CAL train times each
+  break by a hardware capture (sec 8.3).
 - **Breaks are not counted.** Software can serve a break late, and
-  several breaks can reach it as one. Break handling is idempotent: a
+  several breaks can reach it as one. Break handling is idempotent, so a
   break served twice, or several served as one, loses no frame. Whether
   bytes arrived since the last service is read from the received data
   and never assumed.
 
-What follows from the contract:
+Three things follow from the contract:
 
-- Bytes ahead of a break never delay the frame behind it. Whatever they
-  were (noise, traffic at a faster or a slower rate, another protocol's
-  traffic, a frame cut mid-send), the break ends every candidate that
+- Bytes ahead of a break never delay the frame behind it. They can be
+  noise, traffic at a faster or a slower rate, the traffic of another
+  protocol or a frame cut mid-send. The break ends every candidate that
   spans it, and the frame behind it is answered as fast as on a quiet
   bus.
 - No frame is lost because a receiver's software served its break late,
   or served several breaks as one.
-- **The accepted limitation** is what no later break bounds. Junk that
-  reads as a header with only silence behind it, and a fault inside a
-  frame, hold a receiver on that candidate until the end it claims (258
-  bytes at most), the starve horizon or the next break, whichever comes
-  first.
+- One limitation is accepted. Junk that reads as a header with only
+  silence behind it, and a fault inside a frame, hold a receiver on that
+  candidate. It is released at the end the candidate claims, which is at
+  most 258 byte-times away, at the starve horizon or at the next break,
+  whichever comes first.
 
 ## 4. Instruction set
 
-`INST` bit 7 = 0; opcode in bits [6:4], flags in bits [3:0]:
+An instruction has `INST` bit 7 clear, its opcode in bits [6:4] and its
+flags in bits [3:0].
 
-| flag  | name           | meaning                                                                        |
-| ----- | -------------- | ------------------------------------------------------------------------------ |
-| bit 0 | HOLD / PROFILE | writes: staged, applied by COMMIT · reads: payload names a profile slot (sec 4.2) |
-| bit 1 | -              | reserved (0)                                                                   |
-| bit 2 | NOREPLY        | suppress the status frame                                                      |
-| bit 3 | PER_TARGET     | group op uses per-target addressing                                            |
+| flag  | name           | meaning                                                              |
+| ----- | -------------- | -------------------------------------------------------------------- |
+| bit 0 | HOLD / PROFILE | on a write: staged, applied by COMMIT. On a read: the payload names a profile slot (sec 4.2) |
+| bit 1 | -              | reserved (0)                                                         |
+| bit 2 | NOREPLY        | no status frame is sent                                              |
+| bit 3 | PER_TARGET     | the group instruction is in the PER_TARGET form                      |
 
-| op  | name    | payload                                                              | reply                                 |
-| --- | ------- | -------------------------------------------------------------------- | ------------------------------------- |
-| 0x0 | invalid | (INST 0x00 never valid, like ID 0x00)                                |                                       |
-| 0x1 | PING    | -                                                                    | status: model(2), fw(2)               |
-| 0x2 | READ    | addr(2), count(2)                                                    | status: data(count)                   |
-| 0x3 | WRITE   | addr(2), data(n)                                                     | status: empty (ack)                   |
-| 0x4 | COMMIT  | -                                                                    | broadcast: none; unicast: empty status |
-| 0x5 | GREAD   | addr(2), count(2), id-list - or PER_TARGET: [id, addr(2), count(2)]× | status chain (sec 5)                     |
-| 0x6 | GWRITE  | addr(2), count(1), [id, data(count)]× - or PER_TARGET: [id, addr(2), count(1), data(count)]× | none (NOREPLY implied)                |
-| 0x7 | MGMT    | sub-op byte + args (sec 8)                                              | per sub-op                            |
+| op  | name    | payload                                                              | reply                                  |
+| --- | ------- | -------------------------------------------------------------------- | -------------------------------------- |
+| 0x0 | -       | never valid                                                          |                                        |
+| 0x1 | PING    | none                                                                 | status: model(2), fw(2)                |
+| 0x2 | READ    | addr(2), count(2)                                                    | status: data(count)                    |
+| 0x3 | WRITE   | addr(2), data(n)                                                     | status: empty (ack)                    |
+| 0x4 | COMMIT  | none                                                                 | broadcast: none. Unicast: empty status |
+| 0x5 | GREAD   | uniform: addr(2), count(2), id-list. PER_TARGET: [id, addr(2), count(2)]× | status chain (sec 5)              |
+| 0x6 | GWRITE  | uniform: addr(2), count(1), [id, data(count)]×. PER_TARGET: [id, addr(2), count(1), data(count)]× | none (NOREPLY implied) |
+| 0x7 | MGMT    | sub-op byte, args (sec 8)                                            | per sub-op                             |
 
-Notes:
+The rules for the payloads:
 
 - Every integer in a payload is little-endian.
-- A PING reply does not carry the UID. MGMT ENUM (sec 8.2) is its only
-  reader.
+- The control table is flat: an address is a byte offset into it. `addr`
+  is 2 bytes. `count` is 2 bytes in a READ and a GREAD, with a value of
+  at most 252 (sec 4.1), and 1 byte in a GWRITE.
+- A READ, a GREAD and a WRITE have no alignment rule. `addr` and `count`
+  may be odd.
+- A WRITE with HOLD is staged, and a COMMIT applies every staged write at
+  once. A GWRITE with HOLD and one broadcast COMMIT update a fleet in the
+  same instant.
 - A GREAD or GWRITE names its servos in the payload. A servo looks for
   its own ID there and does not look at the frame's `ID`. A host sends the
   frame to broadcast.
@@ -242,110 +295,92 @@ Notes:
   parse a group payload cannot know whether it is listed, so it stays
   silent.
 - An ID may be listed more than once. The servo takes its first entry.
-- A WRITE with HOLD is staged, and COMMIT applies every staged write at
-  once. A GWRITE with HOLD and one broadcast COMMIT update a fleet in the
-  same instant.
-- Status result codes: see sec 4.3.
-- The control table is flat (address == offset); `addr` is
-  2 bytes, `count` is 2 bytes for reads (values cap at 252, sec 4.1) and
-  1 byte per GWRITE slice.
-- **READ, GREAD and WRITE addressing has no alignment rule** - `addr` and
-  `count` may be odd.
-- A read never delivers a field torn: every field it covers whole is
-  delivered as one value, whatever its width. Fields of one read may come
-  from different control ticks. In a profile read (sec 4.2) the promise
-  holds for the first span, and each device states for which later spans
-  it holds. A field outside the promise is read alone or through a TEL
-  row. Values that must be consistent with each other are read through a
-  TEL row (sec 4.4). Reads over 252 B split into multiple frames
-  (sec 4.1), each with its own CRC.
+- A PING reply does not carry the UID (sec 8.2).
+- A read never delivers a field torn. Every field that the read covers
+  whole is delivered as one value, whatever its width. Fields of one read
+  may come from different control ticks. In a profile read (sec 4.2) the
+  promise holds for the first span, and each device states for which
+  later spans it holds. A field outside the promise is read alone or
+  through a TEL row. Values that must be consistent with each other are
+  read through a TEL row (sec 4.4).
 
 ### 4.1 Size limits
 
-`LEN` is the only size limit:
+`LEN` gives the only size limit:
 
-- Payload caps at 252 B. Fleet-scale group ops fit in one frame: a
-  uniform GREAD lists 248 IDs - one shy of the full 249-ID unicast space
-  (sec 3.1) - a PER_TARGET GREAD 50 targets, a uniform 4 B-data GWRITE 49
-  targets.
+- A payload is at most 252 bytes. A uniform GREAD lists up to 248 IDs,
+  one short of the 249 unicast IDs. A PER_TARGET GREAD lists up to 50
+  targets. A uniform GWRITE of 4 data bytes lists up to 49 targets.
 - A device applies nothing from a frame until its CRC has passed, so a
   frame that fails changes nothing. Every device takes every frame up to
-  the ceiling: no device has a smaller limit of its own.
-- Larger transfers split into multiple frames; a WRITE+HOLD sequence
-  with one COMMIT keeps a multi-frame update atomic. Reads are status
-  frames under the same ceiling.
+  the limit. No device has a smaller limit of its own.
+- A larger transfer takes several frames. WRITEs with HOLD and one COMMIT
+  keep an update of several frames atomic. A read reply is a status frame
+  under the same limit, so a read of more than 252 bytes takes several
+  frames, each with its own CRC.
 
-### 4.2 Read profiles (indirect addressing, span-granular)
+### 4.2 Read profiles
 
 A profile lets one read return several spans of the table:
 
-- A **profile region** in the device's table holds slots of span words,
-  configured once with ordinary WRITEs. Where the region sits, how many
-  slots it has and how a span word packs its address and length are up to
-  the device.
-- READ/GREAD with the PROFILE flag name a slot instead of addr+count
-  (uniform GREAD: `slot, id-list`; PER_TARGET: `[id, slot]×`).
+- A profile region in the device's table holds profile slots. A slot is
+  a list of span words, set once with ordinary WRITEs. Where the region
+  sits, how many slots it has and how a span word packs its address and
+  length are up to the device.
+- A READ or GREAD with the PROFILE flag names a slot in place of an
+  address and a count. The payload of a uniform GREAD is `slot, id-list`,
+  and that of a PER_TARGET GREAD is `[id, slot]×`.
 - The reply carries the spans of the slot back to back, in slot order.
-  Spans carry **no parity constraint** (addresses and lengths may be
-  odd).
-- Errors are read-time (sec 4.3): a slot index past the region, an empty
-  slot, or a span leaving the table is `range`; a slot totalling past the
-  252 B reply ceiling (sec 4.1) is `limit`.
-- There is no profile for writes: `WRITE+HOLD` per span plus one
-  `COMMIT` is already atomic.
+  The addresses and lengths of the spans may be odd.
+- The errors are found when the slot is read (sec 4.3). A slot index
+  past the region, an empty slot and a span that leaves the table are
+  `range`. A slot whose spans total more than 252 bytes is `limit`.
+- There is no profile for writes. A WRITE with HOLD per span and one
+  COMMIT are already atomic.
 
 ### 4.3 Errors: three layers
 
-There is no status opcode - a status frame is INST bit 7, and its result
-code shares the byte (bits [6:2], 32 values). Errors split by layer:
+A status carries its result code in `INST` bits [6:2], which gives 32
+values. Errors come in three layers:
 
-1. **Frame-level** (CRC fail, malformed): **no reply, ever** - a corrupt
-   frame's ID is untrustworthy, so a servo cannot know it was addressed.
-   The host sees a timeout.
-2. **Instruction-level** (valid frame, rejected request): the 5-bit result
-   code, empty payload - `OK`, `instruction` (unknown op/flags), `range`
-   (addr/count out of bounds, or a PROFILE read naming a bad, empty, or
-   table-overrunning slot - sec 4.2), `access` (read-only, or a request
-   the device's state does not allow, such as SAVE with torque enabled),
-   `validation` (value rejected by field rules), `busy`, `limit`
-   (requested reply exceeds the frame ceiling, sec 4.1), `predecessor-silent`
-   (sec 5),
-   `hardware`. One more code is not an error at all: `stream` marks the
-   unsolicited TEL burst frames of sec 4.4. The numbers are in the table
-   below.
-3. **Device-level** (alarms such as overtemperature or overcurrent): an
-   alarm is not the result of one instruction, so it takes no result-code
-   space - status bit 0 (**ALERT**) is set on *every* status frame while
-   the device has an alarm, prompting the host to read it. Which alarms
-   exist is per model.
+1. **Frame level** (a CRC failure, a malformed frame). No reply is ever
+   sent. The `ID` of a corrupt frame cannot be trusted, so no servo can
+   know that it was addressed. The host sees a timeout.
+2. **Instruction level** (a valid frame, a request that is refused). The
+   servo sends a nack, which is a status with an error result code and an
+   empty payload. The codes are in the table below.
+3. **Device level** (an alarm, such as overtemperature or overcurrent).
+   An alarm is not the result of one instruction, so it has no result
+   code. Status bit 0, ALERT, is set on every status frame while the
+   device has an alarm, and tells the host to read it. Which alarms a
+   device has is up to the device.
 
-The result codes, in status bits [6:2]:
+The result codes:
 
-| code     | name                 |
-| -------- | -------------------- |
-| 0        | `OK`                 |
-| 1        | `instruction`        |
-| 2        | `range`              |
-| 3        | `access`             |
-| 4        | `validation`         |
-| 5        | `busy`               |
-| 6        | `limit`              |
-| 7        | `predecessor-silent` |
-| 8        | `hardware`           |
-| 9        | `stream`             |
-| 10 to 31 | reserved             |
+| code     | name                 | meaning                                                         |
+| -------- | -------------------- | --------------------------------------------------------------- |
+| 0        | `OK`                 | the instruction was carried out                                 |
+| 1        | `instruction`        | unknown opcode or flags                                         |
+| 2        | `range`              | an address or count out of bounds, or a PROFILE read that names a bad or empty slot or one with a span that leaves the table (sec 4.2) |
+| 3        | `access`             | a read-only field, or a request the device's state does not allow, such as SAVE with torque on |
+| 4        | `validation`         | the rules of a field reject the value                           |
+| 5        | `busy`               | the device cannot take the request now                          |
+| 6        | `limit`              | the reply would be larger than a frame (sec 4.1)                |
+| 7        | `predecessor-silent` | a servo ahead in a status chain did not answer (sec 5). The status still carries this servo's data |
+| 8        | `hardware`           | a hardware fault kept the device from carrying it out           |
+| 9        | `stream`             | a TEL burst frame (sec 4.4). Not an error and not a reply       |
+| 10 to 31 | reserved             |                                                                 |
 
 ### 4.4 Telemetry stream (TEL bursts)
 
-High-rate telemetry rides the bus as a bounded burst of status frames
-the servo emits on its own schedule, every frame under the same CRC as
-the rest of the protocol. A device decides at which rates it streams a
-burst.
+A servo can stream telemetry as a burst. A burst is a bounded run of
+status frames that the servo sends on its own schedule, each under the
+same CRC as any other frame. A device decides at which rates it streams.
 
-A row is a copy of the control table: up to two chunks of it, each a
-run of table bytes at its own layout, copied whole once per control
-tick. Five registers arm a burst, in the device's own table space at
-addresses the device picks, in this order:
+A row is a copy of the control table. It has up to two chunks, each a run
+of table bytes, and the whole row is copied once per control tick. Five
+registers arm a burst. They sit in the device's table at addresses the
+device picks, in this order:
 
 | name              | width | access | notes                                              |
 | ----------------- | ----- | ------ | -------------------------------------------------- |
@@ -355,258 +390,263 @@ addresses the device picks, in this order:
 | `tel_chunk1_len`  | u16   | RW     | 0 = one chunk                                      |
 | `tel_count`       | u16   | RW     | a committed nonzero write streams that many rows   |
 
-The chunks sit right ahead of the count, so one 10 B WRITE at
-`tel_chunk0_addr` sets the row and arms. The arm admits a row whose
-first chunk is nonempty and whose chunks lie inside the table and inside
-the device's own limits on a row. A row that does not, or an arm at a
-rate the device does not stream at, disarms instead of streaming. The
-write itself acks (the ack precedes the commit that arms), so a host
-checks the row and the rate first. The arm composes with HOLD/COMMIT, so
-a goal write and the arm commit together. Every row lands on its own
-tick; none is skipped. A committed `tel_count` of 0 disarms.
+The chunks sit right ahead of the count, so one WRITE of 10 bytes at
+`tel_chunk0_addr` sets the row and arms the burst. The arm is accepted
+for a row whose first chunk is not empty and whose chunks lie inside the
+table and inside the device's own limits on a row. Any other row disarms
+and does not stream, and so does an arm at a rate the device does not
+stream at. The write is acked in every case, because the ack comes before
+the commit that arms. A host therefore checks the row and the rate first.
+The arm works with HOLD and COMMIT, so a goal write and the arm can
+commit together. Every row is taken on its own tick and no tick is
+skipped. A committed `tel_count` of 0 disarms.
 
-`tel_count` reads nonzero only while a burst is armed or streams: the
-servo zeroes it once the burst's LAST frame is off the wire, and at once
-for an arm that does not stream (a row that is no row, a rate the device
-does not stream at, an arming ack the host's next frame cut short). A
-host that reads it 0 after a burst knows the line is free.
+`tel_count` reads nonzero only while a burst is armed or streams. The
+servo sets it to 0 once the LAST frame of the burst is off the wire. It
+sets it to 0 at once for an arm that does not stream, which is a row that
+is not accepted, a rate the device does not stream at, or an arming ack
+that the host's next frame cut short. A host that reads 0 after a burst
+knows the line is free.
 
-Burst frames are ordinary status frames with result code `stream` - the
-one result code that marks a frame no instruction directly owes.
-Payload, all LE: a head, then the rows.
+A burst frame is a status frame with the result code `stream`. No
+instruction owes it directly. Its payload is a head and then the rows:
 
 ```
 [0]    stream_seq  u8, increments per frame, wraps
-[1]    flags       bit 0 = LAST frame of the burst; rest reserved 0
-[2..4] tick        u16, the first row's sample_tick, low 16 bits
-[4..]  rows        per row chunk 0's bytes, then chunk 1's
+[1]    flags       bit 0 = LAST frame of the burst, the other bits reserved (0)
+[2..4] tick        u16, the low 16 bits of the first row's sample_tick
+[4..]  rows        per row the bytes of chunk 0, then those of chunk 1
 ```
 
-`sample_tick` counts the device's control ticks. The row count is
-implicit in `LEN`: `(payload - 4) / row bytes`. A frame carries at least
-one row; a host accepts any count the payload holds and never assumes a
-batch size.
+`sample_tick` counts the device's control ticks. The number of rows
+follows from `LEN` and is `(p - 4) / row bytes`. A frame carries at least
+one row. A host accepts any number of rows the payload holds and never
+assumes a batch size.
 
-A host decodes a row by its chunks and the device's table layout: a field
-rides in a row when its bytes lie wholly inside one chunk, at the
-chunk's offset in the row plus its offset in the chunk
+A host decodes a row by its chunks and the device's table layout. A field
+is in a row when its bytes lie wholly inside one chunk. Its place is the
+chunk's offset in the row plus the field's offset in the chunk
 (`osc-protocol::tel::Chunks::offset`). Every field keeps its width and
 encoding from the table.
 
-The wire contract during a burst: the host is silent. The servo owns the
-line from the arm's ack (or the arming COMMIT's silence) through the
-LAST-flagged frame, then the line frees on its own - no polling, no
-handshake. There is no abort: the servo ignores breaks and bytes that
-reach it in that window, and whatever a host sends there is lost, along
-with any burst frame it collides with (a CRC fail and a `stream_seq`
-hole). A host waits for LAST, or for its own timeout, before it speaks
-again; the first instruction after LAST is served normally, a fresh
-re-arm included. The window is bounded by `tel_count`: any count the u16
-holds arms. What a servo does under a long burst is bounded by the
-servo's own protections, not by the host.
+The host is silent during a burst. The servo owns the line from the ack
+of the arm, or from the silence behind an arming COMMIT, through the
+frame with the LAST flag. The line is then free without a poll or a
+handshake. A burst cannot be aborted. The servo ignores breaks and bytes
+that reach it in that window, so whatever a host sends there is lost.
+A burst frame that the host's traffic collides with is lost too, and
+shows as a CRC failure and a hole in `stream_seq`. A host waits for LAST,
+or for its own timeout, before it sends again. The first instruction
+after LAST is served as usual, a new arm included. `tel_count` bounds the
+window, and any count the u16 holds is accepted. The host cannot stop a
+servo during a burst, so the servo's own protections bound what it does
+in that window, and they run whatever the bus does.
 
-A corrupted burst frame fails CRC and is dropped whole by the host - it
-can never decode as plausible data - and the drop is visible as a hole
-in the `stream_seq` numbering and as a jump in the next frame's `tick`.
-A host times rows by the stamps, never by `stream_seq` times a batch
-size: row i of a frame is tick `tick + i`. ALERT on a burst frame is the
-device's fault state at its first row, per the sec 4.3 device-level
-contract; faults latch and the host is silent through a burst, so a
-fault in any later row shows in the next frame's ALERT.
+A corrupted burst frame fails its CRC and the host drops it whole, so it
+never decodes as data. The drop shows as a hole in `stream_seq` and as a
+jump in the `tick` of the next frame. A host times rows by `tick` and
+never by `stream_seq` times a batch size. Row i of a frame is tick
+`tick + i`. ALERT on a burst frame is the device's alarm state at the
+frame's first row (sec 4.3). Alarms latch and the host is silent through
+a burst, so an alarm in a later row shows in the ALERT of the next frame.
 
-The servo never waits for the wire: a row it cannot queue for sending is
-dropped, with no hole in `stream_seq`; the next frame's `tick` jumps
-over it. Safety through the silent window is the servo's own - its
-protections run regardless of the bus - and the host's supervisory reads
-resume between bursts.
+A servo never waits for the wire. A row that it cannot queue for sending
+is dropped. `stream_seq` shows no hole for it, and the `tick` of the next
+frame jumps over it.
 
 ## 5. Coordinated reads (status chains)
 
-GREAD replies arrive as a chain of ordinary status frames, one per listed
-servo, in list order. A servo's slot is its place in the list, from 0.
-Each servo follows the chain by the status frames it sees on the wire:
+A GREAD is answered by a chain of status frames, one per listed servo, in
+list order. A servo's chain slot is its place in the list, from 0. Each
+servo follows the chain by the status frames it sees on the wire:
 
-- Slot 0 replies to the instruction like a unicast read (≥ reply gap after
-  instruction end, sec 6).
-- Slot k>0 waits for k turns, one per slot ahead of it. A turn passes
-  when a _status_ frame (INST bit 7) ends on the wire, or when its
+- Slot 0 answers the GREAD like a unicast read, at least the reply gap
+  after the end of the instruction (sec 6).
+- Slot k > 0 waits for k turns, one per slot ahead of it. A turn passes
+  when a status frame (`INST` bit 7 set) ends on the wire, or when its
   reclaim window runs out (below). When the last turn passes with a
-  status, slot k starts after reply gap. When it passes by reclaim,
-  slot k starts at once.
-- A status ends where its LEN says, with no timing inference. A waiting
-  slot takes only that end from the status and does **not** CRC-validate
-  it. The end comes from LEN, so a uniform GREAD's slot checks it: a
-  status ahead of it is either the span the GREAD read or an empty error
-  status (sec 4.3), and any other LEN is a dropped frame that passes no
-  turn, leaving the turn to the reclaim below. A servo no slot of which
-  waits on the status checks its CRC like any frame's.
-- **Reclaim deadline**: a waiting slot gives each turn a window of
+  status, slot k starts its reply one reply gap after the end of that
+  status. When the last turn passes by reclaim, slot k starts at once.
+- A status ends where its `LEN` says, and nothing is inferred from
+  timing. A waiting slot takes only that end from the status and does not
+  check its CRC. In a uniform GREAD without PROFILE every reply has a
+  known size, so a waiting slot checks the `LEN`. A status ahead of it is
+  either the span the GREAD reads or a nack with an empty payload
+  (sec 4.3). A status with any other `LEN` is a dropped frame and passes
+  no turn, which leaves the turn to the reclaim. A servo that waits in no
+  slot checks the CRC of a status like that of any frame.
+- **Reclaim.** A waiting slot gives each turn a window of
   RESPONSE_DEADLINE for the break of that turn's status. The window
-  starts when the status is due: one reply gap after the end of the frame
-  ahead of it, or at once when the turn ahead of it passed by reclaim.
-  The window of the first turn starts no earlier than the moment the slot
-  is ready, which is when it has dispatched the GREAD. If no break
-  arrives in the window, the turn passes by reclaim. A slot that saw a
-  turn pass by reclaim sets `predecessor-silent` as the result code of
-  its status, which still carries its data. The host sees both the gap
-  and the code. The window covers the lead to the break only: once a
-  break arrives the servo ahead is alive, and the window suspends for the
-  largest frame's wire time plus RESPONSE_DEADLINE (which covers the
-  pauses inside a reply, sec 6) while its frame plays out. A status that
-  ends in that time passes the turn. A frame that garbles or stalls lets
-  the suspended window run out as the reclaim.
-- Error statuses keep the chain alive; only silence triggers reclaim.
+  starts when the status is due. That is one reply gap after the end of
+  the frame ahead of it, or at once when the turn ahead of it passed by
+  reclaim. The window of the first turn starts no earlier than the moment
+  the slot is ready, which is when it has dispatched the GREAD. If no
+  break arrives in the window, the turn passes by reclaim. A slot that
+  saw a turn pass by reclaim sends its status with the result code
+  `predecessor-silent`, and the status still carries its data. The host
+  sees both the gap and the code.
+- The window covers only the time up to the break. Once a break arrives,
+  the servo ahead is alive, and the window is suspended for the wire time
+  of the largest frame plus RESPONSE_DEADLINE. A status that ends in that
+  time passes the turn. A frame that is garbled or stalls lets the
+  suspended window run out, and the turn passes by reclaim.
+- A nack keeps the chain going. Only silence leads to a reclaim.
 
-Each chain element is a complete status frame with its own CRC.
+Each element of a chain is a complete status frame with its own CRC.
 
 ## 6. Timing rules
 
-| parameter               | value                                                  |
-| ----------------------- | ------------------------------------------------------ |
-| reply gap               | 12 µs after frame end, at every baud                   |
-| RESPONSE_DEADLINE       | stored by each device, one value at all bauds          |
-| break length (TX)       | exactly 10 bit-times (sec 3 law)                       |
-| inter-frame gap (host)  | none required: back-to-back host frames are legal      |
+| parameter               | value                                                   |
+| ----------------------- | ------------------------------------------------------- |
+| reply gap               | 12 µs after the end of a frame, at every rate           |
+| RESPONSE_DEADLINE       | stored by each device, one value at all rates           |
+| break length (sent)     | exactly 10 bit-times (sec 3)                            |
+| gap between host frames | none required. Back-to-back host frames are legal       |
 
-A reply starts no earlier than the reply gap after the end of the frame
-it answers or follows. The gap is a time and not a count of bit-times.
-
-Each device stores its own RESPONSE_DEADLINE where a host can read and
-set it. It serves the chain reclaim (sec 5) and the host's timeout
-(sec 7). It covers the servo's turnaround and the pauses inside its
-reply, under traffic up to the capacity the device states. It is a bound
-and not a schedule: a servo replies when it is ready.
-
-Turnaround (instruction wire-end to status break fall) is a derived
-quantity, checked against RESPONSE_DEADLINE, not a budget of its own.
-
-A reply may pause between its bytes. Each pause stays inside the starve
-horizon (sec 3.4), and RESPONSE_DEADLINE covers it.
+- **Reply gap.** A reply starts no earlier than 12 µs after the end of
+  the frame it answers or follows. The gap is a time and does not change
+  with the rate.
+- **RESPONSE_DEADLINE.** Each device stores its own RESPONSE_DEADLINE
+  where a host can read and set it. The chain reclaim (sec 5) and the
+  host's timeout (sec 7) use it. It covers the servo's turnaround and the
+  pauses inside its reply, under traffic up to the capacity the device
+  states. It is a bound and not a schedule. A servo replies when it is
+  ready.
+- **Turnaround.** The time from the end of an instruction on the wire to
+  the fall of the status break. It has no budget of its own and is
+  checked against RESPONSE_DEADLINE.
+- **Pauses.** A reply may pause between its bytes. Each pause is shorter
+  than the starve horizon (sec 3.4).
 
 ## 7. Host requirements
 
 - A crystal-clocked UART that sends the break of sec 3.
-- A receiver that places every received break in its byte stream: a
-  frame starts only at a break, and a claimed frame that spans a later
-  break is junk (sec 3.4).
-- osc-CRC (CRC-16/ARC, sec 3.2).
-- The bus pull-up, at the host end: servos only pull low (sec 2).
-- Drive discipline: the host releases the line when idle (sec 2).
-- Schedule the bus: one outstanding instruction / chain at a time;
-  timeout = RESPONSE_DEADLINE + frame time, plus per chain slot the
-  larger of RESPONSE_DEADLINE and the slots' readiness lag. A silent
-  slot's successor reclaims one RESPONSE_DEADLINE after it is ready
-  (sec 5), and readiness trails the GREAD by the traffic every servo
-  still has to work through. Each device states its readiness lag.
+- A receiver that knows where every received break lies in its byte
+  stream, as sec 3.4 requires.
+- osc-CRC-16 (sec 3.2).
+- The pull-up of the bus and the drive discipline of sec 2.
+- The host schedules the bus. One instruction or one chain is
+  outstanding at a time. The timeout for a reply is RESPONSE_DEADLINE
+  plus the time of the reply frame. A chain adds, per chain slot, the
+  larger of RESPONSE_DEADLINE and the readiness lag of the servos. The
+  successor of a silent slot reclaims one RESPONSE_DEADLINE after it is
+  ready (sec 5), and it is ready later than the end of the GREAD by the
+  traffic it still has to work through. Each device states its readiness
+  lag.
 
-Note: a low of 300 µs or more is a rescue pulse (sec 8.1). A break
-that host software times, such as one from a serial port's break call,
-is far longer than that and cannot start a frame.
+Note: a low of 300 µs or more is a rescue pulse (sec 8.1). A break that
+host software times, such as one from a serial port's break call, is far
+longer than that and cannot start a frame.
 
-## 8. Management plane (MGMT sub-ops)
+## 8. Management plane
 
-The first payload byte of a MGMT frame is the sub-op, and its args follow:
+The management plane is the rescue break of sec 8.1, which is a line
+signal, and the MGMT sub-ops. The first payload byte of a MGMT frame is
+the sub-op, and its args follow:
 
 | byte         | sub-op  | args                                   | section |
 | ------------ | ------- | -------------------------------------- | ------- |
 | 0x01         | ENUM    | prefix_len(1), prefix(0 to 16)         | 8.2     |
 | 0x02         | ASSIGN  | uid(16), new_id(1)                     | 8.2     |
 | 0x03         | SAVE    | none                                   | 8.4     |
-| 0x04         | REBOOT  | mode(1), and baud(1) when mode is 1    | 8.5     |
+| 0x04         | REBOOT  | mode(1), and baud_idx(1) when mode is 1 | 8.5    |
 | 0x05         | FACTORY | none                                   | 8.5     |
 | 0x06         | CAL     | gap_us(2), gaps(1)                     | 8.3     |
 | 0x00, 0x07.. | -       | reserved                               |         |
 
-The rescue break of sec 8.1 is a line signal and not a sub-op.
-
 ### 8.1 Rescue break
 
-A low ≥ 300 µs at _any_ configured baud commands: switch the UART to the
-0.5 M rescue rate - volatile only; ID retained, config registers
-untouched, nothing persisted. A reboot exits rescue back to the configured
-baud. The signal itself is baud-agnostic (a pin held low suffices at the
-host), so it reaches a servo whose rate is unknown, and it brings a
-mixed-rate bus onto one rate in a single pulse.
+A low of 300 µs or more, at any configured rate, tells a servo to switch
+its UART to the rescue rate of 0.5 M. The switch is volatile. The ID
+stays, no register changes and nothing is stored. A reboot returns the
+servo to its configured rate. The pulse needs no bit rate, and a pin held
+low is enough at the host. It therefore reaches a servo whose rate is
+unknown, and one pulse brings a bus of mixed rates onto one rate.
 
 A servo switches only on a low that is unbroken for 300 µs. Traffic never
 reads as a rescue pulse, whatever its bytes, and neither does the servo's
-own transmission. A servo that is transmitting does not see a pulse, so
-the rescue break recovers a wrong configuration and cannot stop a servo
-that never stops sending.
+own transmission. A servo that is transmitting does not see a pulse. The
+rescue break therefore recovers a wrong configuration, and it cannot
+stop a servo that never stops sending.
 
-Hosts send pulses of ~1 ms. Repeats are free: a servo at the rescue rate
-stays there. Recovery flow: rescue break → talk at 0.5 M → fix the baud
-register → SAVE (sec 8.4).
+A host sends a pulse of about 1 ms. A pulse may be repeated, because a
+servo at the rescue rate stays there. The recovery is a rescue break,
+then traffic at 0.5 M that writes the right rate, then a SAVE (sec 8.4).
 
 ### 8.2 UID enumeration and ID assignment
 
-The UID is a **fixed 16-byte field**, unique to the device. A device
-fills it LSB-first from its chip's unique ID and zero-pads the tail.
-ENUM is its only reader.
+The UID is a fixed field of 16 bytes that is unique to the device. A
+device fills it from the unique ID of its chip, least significant byte
+first, and pads the tail with zeros. ENUM is the only instruction that
+returns it.
 
-A UART bus has no bit arbitration, so simultaneous responses are garbage -
-and garbage _is_ the collision signal:
+A UART bus has no bit arbitration, so replies sent at the same moment
+collide into garbage, and the garbage is the collision signal.
 
-- `MGMT ENUM [prefix_len, prefix…]` (broadcast): `prefix_len` counts bits,
-  0..=128; the prefix carries `ceil(prefix_len/8)` bytes. The stream is
-  LSB-first - bit k of the UID is `uid[k/8] >> (k%8) & 1`, the same order
-  the UART shifts bits onto the wire. A servo whose UID begins with the
-  prefix replies `OK` with its full 16-byte UID; everyone else stays
-  silent. Mismatches and malformed queries draw no reply on the broadcast
-  wire (unicast keeps the sec 4.3 layer-2 `instruction` verdict). Two
-  near-equal frames that overlap bit for bit can read back as ONE clean
-  frame, so two rules keep the collision signal honest:
-  - **Kill exemption** - a matching servo sends its reply even when
-    another matcher's reply has already started. It does not drop its
-    reply because it saw a break.
-  - **Reply slot draw** - an ENUM reply starts 0 to 15 byte-times
-    (`ENUM_REPLY_SLOTS` = 16 slots) later than the reply gap. The delay
-    differs between servos with different UIDs, and a servo draws it
-    afresh for every ENUM, so two servos never answer in unison probe
-    after probe.
+**`MGMT ENUM [prefix_len, prefix…]`**, broadcast. `prefix_len` counts
+bits and is `0..=128`. The prefix has `ceil(prefix_len / 8)` bytes. Bits
+are taken least significant first, so bit k of the UID is
+`uid[k/8] >> (k%8) & 1`, the order in which a UART sends them. A servo
+whose UID begins with the prefix replies `OK` with its full 16-byte UID.
+Every other servo stays silent. A query that does not match or is
+malformed draws no reply on broadcast. A malformed unicast ENUM is
+nacked `instruction` (sec 4.3).
 
-  Note: one draw with both properties is `(k XOR t) mod 16`, where k is
-  the osc-CRC of the UID folded to one byte and t is a free-running
-  counter of the servo.
+Two nearly equal replies that overlap bit for bit can read as one clean
+frame. Two rules keep a collision visible:
 
-  Note: a host walks the prefix tree. A clean reply with a quiet tail is
-  one match, which the host confirms by probing both one-bit children
-  once. Trailing traffic behind a clean frame, garble or a CRC fail is a
-  collision: the host descends one bit and retries. A timeout is an empty
-  subtree.
-- `MGMT ASSIGN [uid(16), new_id]` (broadcast): the servo whose UID matches
-  takes `new_id` - validated 1..=249 (the sole matcher may nack
-  `validation` without colliding), applied immediately so the ack already
-  leaves from the new id, and kept where a later SAVE persists it;
-  volatile until then.
+- **Kill exemption.** A matching servo sends its reply even when the
+  reply of another servo has already started. It does not drop its reply
+  because it saw a break.
+- **Reply slot draw.** An ENUM reply starts 0 to 15 byte-times later than
+  the reply gap, which makes 16 ENUM reply slots. The delay differs
+  between servos with different UIDs, and a servo draws it anew for every
+  ENUM. Two servos therefore do not answer in unison probe after probe.
+
+Note: one draw with both properties is `(k XOR t) mod 16`, where k is the
+osc-CRC-16 of the UID folded to one byte and t is a free-running counter
+of the servo.
+
+Note: a host walks the prefix tree. A clean reply with a quiet line
+behind it is one match, and the host confirms it by probing both one-bit
+children once. More traffic behind a clean frame, garbage or a CRC
+failure is a collision, and the host extends the prefix by one bit. A
+timeout is an empty subtree.
+
+**`MGMT ASSIGN [uid(16), new_id]`**, broadcast. The servo whose UID
+matches takes `new_id`. The servo checks that `new_id` is `1..=249` and
+nacks `validation` otherwise, which cannot collide because only one servo
+matches. The new ID applies at once, so the ack already carries it. It is
+volatile until a SAVE stores it.
 
 ### 8.3 Clock discipline: the CAL break-pair ruler
 
 A servo without a crystal trims its clock to the host's with CAL. In a
 chain a servo receives the status frames of other servos (sec 5), so the
-clocks of two servos have to agree, and CAL is how they get there.
+clocks of two servos have to agree, and CAL brings them there.
 
-**`MGMT CAL [gap_us(2 LE), gaps(1)]` (broadcast ONLY).** The host follows
-the frame with `gaps + 1` bare breaks spaced exactly `gap_us` apart, its
-crystal keeping the spacing. Each servo times every break by a hardware
-capture, never by its software's service of the break (sec 3.4). The
-contract:
+**`MGMT CAL [gap_us(2), gaps(1)]`**, broadcast only. The host follows the
+frame with a train of `gaps + 1` bare breaks, exactly `gap_us` apart by
+its own clock.
 
-- Broadcast-only: a unicast CAL decodes as an instruction error. The
-  whole fleet measures one train simultaneously.
-- The train follows the announce immediately; no frames inside the train.
-  Per-gap gate `|Δ − gap| ≤ gap/16`; a train with fewer than half its
-  announced gaps valid decides NOTHING. A servo abandons a train when no
-  break arrives for 2 gaps. A stray break mid-train costs its gap, never
-  the train.
-- The train's breaks are bare breaks (sec 3.3): no receiver counts them
-  as errors.
-- CAL is the only input to the trim: frame traffic never trims, so nothing
-  the host sends between trains moves a servo's clock. The trim is
-  volatile. The device keeps the applied total where a host can read it.
-- The host owns the schedule: it CALs when it detects a servo (boot, a
-  servo joining the bus), then periodically to follow drift; the interval
-  is the host's choice. A rate change needs no CAL.
+- A unicast CAL is nacked `instruction`. The whole fleet measures one
+  train at the same time.
+- The train follows the CAL frame at once, and the host sends no frame
+  inside the train.
+- A servo times every break by a hardware capture, never by its
+  software's service of the break (sec 3.4). It accepts a gap Δ when
+  `|Δ − gap_us| ≤ gap_us / 16`. A train with fewer than half of its
+  announced gaps accepted changes nothing. A stray break inside a train
+  costs its gap and not the train. A servo gives up on a train when no
+  break arrives for 2 gaps.
+- The breaks of a train are bare breaks (sec 3.3). No receiver counts
+  them as errors.
+- CAL is the only input to the trim. No other traffic moves the clock of
+  a servo, whatever the host sends between trains. The trim is volatile.
+  The device keeps the total it has applied where a host can read it.
+- The host owns the schedule. It sends CAL when it detects a servo, at
+  boot or when one joins the bus, and then as often as it chooses in
+  order to follow drift. A change of rate needs no CAL.
 
 Note: a servo can need two trains to converge, because it learns the
 effect of its own trim steps from one train to the next. A host sends at
@@ -615,41 +655,45 @@ total reads the same after two trains in a row.
 
 ### 8.4 Config persistence (SAVE)
 
-- Writes to persisted fields are always allowed (normal field validation
-  applies) and change only the live table - volatile until saved.
-- `MGMT SAVE` is the only operation that stores the table: requires torque
-  disabled (else `access`), and acks **after** completion - the servo may
-  stall while it stores, so hosts use a SAVE-specific timeout. A failed
-  store nacks `hardware`. FACTORY shares the stall and the timeout.
-- No write is torque-gated - there is no section lock. Field validation
-  rules still apply to every write.
+- A write to a persisted field is always allowed and changes only the
+  live table. Field validation applies as for any write. The change is
+  volatile until it is saved.
+- `MGMT SAVE` is the only operation that stores the table. It requires
+  torque off and is nacked `access` otherwise. The servo acks after the
+  store is complete, and it may stall for that time, so a host uses a
+  longer timeout for SAVE. A store that fails is nacked `hardware`.
+- No write is refused because torque is on, and no part of the table is
+  locked. Field validation still applies to every write.
 
 Each device states how long its SAVE and FACTORY stall, so a host can
 size the timeout.
 
 ### 8.5 Reboot / factory
 
-`MGMT REBOOT` restarts the device and `MGMT FACTORY` returns it to its
-defaults. REBOOT names where the servo goes, with no default:
+`MGMT REBOOT` restarts the device. Its args name where the servo goes,
+and there is no default:
 
 | args              | effect                                           |
 | ----------------- | ------------------------------------------------ |
 | `0`               | reset into the app                               |
 | `1 baud_idx`      | reset into the bootloader at that rate (sec 8.6) |
 
-The device defines what each `baud_idx` means. An index it does not
-have, or any other args, nack `range` and the servo stays up. The ack
-drains at the old rate before the reset. FACTORY takes no args and
-always comes back as the app. FACTORY erases everything SAVE has stored,
-not just the live table, then stages the reboot: the erased store is the
-factory state, and the servo comes back on its defaults. It shares SAVE's
-torque gate, and a failed wipe nacks `hardware` without rebooting.
+The device defines what each `baud_idx` means. An index the device does
+not have, and any other args, are nacked `range`, and the servo stays up.
+The ack is sent in full at the old rate before the reset.
+
+`MGMT FACTORY` returns the device to its defaults. It takes no args. It
+erases everything SAVE has stored, not only the live table, and then
+reboots into the app, where the servo comes up on its defaults. FACTORY
+requires torque off, as SAVE does, and has the same stall and timeout. A
+wipe that fails is nacked `hardware`, and the servo does not reboot.
 
 ### 8.6 Firmware update
 
 The bootloader and the traffic of an update belong to the device and are
-outside this protocol. App servos never frame the bootloader's traffic,
-and nothing else uses the bus while it runs.
+outside this protocol. A servo that runs its app never takes the
+bootloader's traffic as frames, and nothing else uses the bus while an
+update runs.
 
-- Entry: `MGMT REBOOT 1 baud_idx` (sec 8.5). The host always names the
-  bootloader's rate.
+A host enters the bootloader with `MGMT REBOOT 1 baud_idx` (sec 8.5), so
+it always names the bootloader's rate.
