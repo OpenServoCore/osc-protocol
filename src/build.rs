@@ -1,113 +1,152 @@
-//! Instruction payload builders - the encode mirror of the `frame`/`group`
-//! parsers. Hosts and tests
-//! write payloads through these into a caller buffer (typically
-//! [`FrameBuf::payload_mut`](crate::reply::FrameBuf::payload_mut)); the
-//! returned length feeds `finish`.
+//! Instruction payload builders, the encode side of the [`frame`](crate::frame)
+//! and [`group`](crate::group) parsers. A builder writes a payload into the
+//! caller's buffer, usually
+//! [`FrameBuf::payload_mut`](crate::reply::FrameBuf::payload_mut), and returns
+//! its length for [`FrameBuf::finish`](crate::reply::FrameBuf::finish).
 //!
 //! A built payload parses back through its parser, and a builder refuses
 //! what the parser would reject (an empty ID list, a zero CAL field, data of
 //! the wrong length) and a payload over [`wire::MAX_PAYLOAD`] bytes. The
 //! builders do not check ID ranges or table addresses. The servo does.
+//!
+//! Every builder returns [`Error`] when it refuses. It checks its arguments
+//! first, so [`Error::NoRoom`] means the arguments were good and only the
+//! room was short.
+
+use core::fmt;
 
 use crate::frame::Reboot;
 use crate::group::{GreadProfileTarget, GreadTarget};
 use crate::wire::{self, Id, MgmtOp};
 
-/// Bounds every builder: the destination window is the smaller of the buffer
-/// and the payload ceiling.
+/// Why a builder refused.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// The payload does not fit the buffer or the 252-byte limit.
+    NoRoom,
+    /// The data of an entry is not `count` bytes long.
+    WrongLen,
+    /// No ID or no entry was given.
+    Empty,
+    /// An argument has a value the parser rejects: a zero `count`, a zero
+    /// CAL field or a prefix over 128 bits.
+    BadArg,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Error::NoRoom => "the payload does not fit the buffer or the 252-byte limit",
+            Error::WrongLen => "the data of an entry is not `count` bytes long",
+            Error::Empty => "no ID or no entry was given",
+            Error::BadArg => "an argument has a value the parser rejects",
+        })
+    }
+}
+
+impl core::error::Error for Error {}
+
+/// The first `n` bytes of `dst`, or `NoRoom` when `dst` is shorter or `n` is
+/// over the payload limit.
 #[inline]
-fn cap(dst: &[u8]) -> usize {
-    dst.len().min(wire::MAX_PAYLOAD as usize)
+fn room(dst: &mut [u8], n: usize) -> Result<&mut [u8], Error> {
+    if n > wire::MAX_PAYLOAD as usize {
+        return Err(Error::NoRoom);
+    }
+    dst.get_mut(..n).ok_or(Error::NoRoom)
 }
 
 /// READ / GREAD span head: `addr(2) count(2)` little-endian.
 #[inline]
-pub fn read(dst: &mut [u8], addr: u16, count: u16) -> Option<usize> {
-    if cap(dst) < 4 {
-        return None;
-    }
-    dst[..2].copy_from_slice(&addr.to_le_bytes());
-    dst[2..4].copy_from_slice(&count.to_le_bytes());
-    Some(4)
+pub fn read(dst: &mut [u8], addr: u16, count: u16) -> Result<usize, Error> {
+    let p = room(dst, 4)?;
+    p[..2].copy_from_slice(&addr.to_le_bytes());
+    p[2..].copy_from_slice(&count.to_le_bytes());
+    Ok(4)
 }
 
 /// READ+PROFILE: `slot(1)`.
 #[inline]
-pub fn read_profile(dst: &mut [u8], slot: u8) -> Option<usize> {
-    if cap(dst) < 1 {
-        return None;
-    }
-    dst[0] = slot;
-    Some(1)
+pub fn read_profile(dst: &mut [u8], slot: u8) -> Result<usize, Error> {
+    room(dst, 1)?[0] = slot;
+    Ok(1)
 }
 
 /// WRITE: `addr(2)` little-endian, then the data bytes.
 #[inline]
-pub fn write(dst: &mut [u8], addr: u16, data: &[u8]) -> Option<usize> {
+pub fn write(dst: &mut [u8], addr: u16, data: &[u8]) -> Result<usize, Error> {
     let total = 2 + data.len();
-    if cap(dst) < total {
-        return None;
-    }
-    dst[..2].copy_from_slice(&addr.to_le_bytes());
-    dst[2..total].copy_from_slice(data);
-    Some(total)
+    let p = room(dst, total)?;
+    p[..2].copy_from_slice(&addr.to_le_bytes());
+    p[2..].copy_from_slice(data);
+    Ok(total)
 }
 
 /// Uniform GREAD: `addr(2) count(2) id-list(1 each)`.
-pub fn gread_uniform(dst: &mut [u8], addr: u16, count: u16, ids: &[Id]) -> Option<usize> {
-    let total = 4 + ids.len();
-    if ids.is_empty() || cap(dst) < total {
-        return None;
+pub fn gread_uniform(dst: &mut [u8], addr: u16, count: u16, ids: &[Id]) -> Result<usize, Error> {
+    if ids.is_empty() {
+        return Err(Error::Empty);
     }
-    read(dst, addr, count)?;
-    for (b, id) in dst[4..total].iter_mut().zip(ids) {
+    let total = 4 + ids.len();
+    let p = room(dst, total)?;
+    p[..2].copy_from_slice(&addr.to_le_bytes());
+    p[2..4].copy_from_slice(&count.to_le_bytes());
+    for (b, id) in p[4..].iter_mut().zip(ids) {
         *b = id.as_byte();
     }
-    Some(total)
+    Ok(total)
 }
 
 /// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x`.
-pub fn gread_per_target(dst: &mut [u8], targets: &[GreadTarget]) -> Option<usize> {
-    let total = 5 * targets.len();
-    if targets.is_empty() || cap(dst) < total {
-        return None;
+pub fn gread_per_target(dst: &mut [u8], targets: &[GreadTarget]) -> Result<usize, Error> {
+    if targets.is_empty() {
+        return Err(Error::Empty);
     }
-    for (chunk, t) in dst[..total].as_chunks_mut::<5>().0.iter_mut().zip(targets) {
+    let total = 5 * targets.len();
+    let p = room(dst, total)?;
+    for (chunk, t) in p.as_chunks_mut::<5>().0.iter_mut().zip(targets) {
         chunk[0] = t.id.as_byte();
         chunk[1..3].copy_from_slice(&t.addr.to_le_bytes());
         chunk[3..5].copy_from_slice(&t.count.to_le_bytes());
     }
-    Some(total)
+    Ok(total)
 }
 
 /// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)`.
-pub fn gread_profile_uniform(dst: &mut [u8], slot: u8, ids: &[Id]) -> Option<usize> {
-    let total = 1 + ids.len();
-    if ids.is_empty() || cap(dst) < total {
-        return None;
+pub fn gread_profile_uniform(dst: &mut [u8], slot: u8, ids: &[Id]) -> Result<usize, Error> {
+    if ids.is_empty() {
+        return Err(Error::Empty);
     }
-    dst[0] = slot;
-    for (b, id) in dst[1..total].iter_mut().zip(ids) {
+    let total = 1 + ids.len();
+    let p = room(dst, total)?;
+    p[0] = slot;
+    for (b, id) in p[1..].iter_mut().zip(ids) {
         *b = id.as_byte();
     }
-    Some(total)
+    Ok(total)
 }
 
 /// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x`.
-pub fn gread_profile_per_target(dst: &mut [u8], targets: &[GreadProfileTarget]) -> Option<usize> {
-    let total = 2 * targets.len();
-    if targets.is_empty() || cap(dst) < total {
-        return None;
+pub fn gread_profile_per_target(
+    dst: &mut [u8],
+    targets: &[GreadProfileTarget],
+) -> Result<usize, Error> {
+    if targets.is_empty() {
+        return Err(Error::Empty);
     }
-    for (chunk, t) in dst[..total].as_chunks_mut::<2>().0.iter_mut().zip(targets) {
+    let total = 2 * targets.len();
+    let p = room(dst, total)?;
+    for (chunk, t) in p.as_chunks_mut::<2>().0.iter_mut().zip(targets) {
         chunk[0] = t.id.as_byte();
         chunk[1] = t.slot;
     }
-    Some(total)
+    Ok(total)
 }
 
 /// Uniform GWRITE: `addr(2) count(1)` head, then [`push`](Self::push) per
 /// `[id(1) data(count)]` entry. Entry data length is pinned to `count`.
+#[derive(Debug)]
 pub struct GwriteUniform<'a> {
     dst: &'a mut [u8],
     len: usize,
@@ -115,42 +154,47 @@ pub struct GwriteUniform<'a> {
 }
 
 impl<'a> GwriteUniform<'a> {
-    /// Writes the head into `dst`. `None` when `count` is 0 or `dst` has no
-    /// room for the head.
-    pub fn new(dst: &'a mut [u8], addr: u16, count: u8) -> Option<Self> {
-        if count == 0 || cap(dst) < 3 {
-            return None;
+    /// Writes the head into `dst`. `BadArg` when `count` is 0, `NoRoom` when
+    /// `dst` has no room for the head.
+    pub fn new(dst: &'a mut [u8], addr: u16, count: u8) -> Result<Self, Error> {
+        if count == 0 {
+            return Err(Error::BadArg);
         }
-        dst[..2].copy_from_slice(&addr.to_le_bytes());
-        dst[2] = count;
-        Some(Self { dst, len: 3, count })
+        let p = room(dst, 3)?;
+        p[..2].copy_from_slice(&addr.to_le_bytes());
+        p[2] = count;
+        Ok(Self { dst, len: 3, count })
     }
 
-    /// Appends one entry. `None`, with nothing written, when `data` is not
-    /// `count` bytes or the entry does not fit.
-    pub fn push(&mut self, id: Id, data: &[u8]) -> Option<()> {
+    /// Appends one entry. `WrongLen` when `data` is not `count` bytes,
+    /// `NoRoom` when the entry does not fit. Nothing is written on an error,
+    /// and the builder can still be used.
+    pub fn push(&mut self, id: Id, data: &[u8]) -> Result<(), Error> {
         if data.len() != self.count as usize {
-            return None;
+            return Err(Error::WrongLen);
         }
         let end = self.len + 1 + data.len();
-        if cap(self.dst) < end {
-            return None;
-        }
-        self.dst[self.len] = id.as_byte();
-        self.dst[self.len + 1..end].copy_from_slice(data);
+        let e = room(self.dst, end)?;
+        e[self.len] = id.as_byte();
+        e[self.len + 1..].copy_from_slice(data);
         self.len = end;
-        Some(())
+        Ok(())
     }
 
-    /// The payload length; `None` when no entry was pushed (the parser
-    /// rejects a bare head).
-    pub fn finish(self) -> Option<usize> {
-        (self.len > 3).then_some(self.len)
+    /// The payload length. `Empty` when no entry was pushed, because the
+    /// parser rejects a head with no entry.
+    pub fn finish(self) -> Result<usize, Error> {
+        if self.len > 3 {
+            Ok(self.len)
+        } else {
+            Err(Error::Empty)
+        }
     }
 }
 
 /// PER_TARGET GWRITE: [`push`](Self::push) per `[id(1) addr(2) count(1)
 /// data(count)]` entry, each entry's data sizing itself.
+#[derive(Debug)]
 pub struct GwritePerTarget<'a> {
     dst: &'a mut [u8],
     len: usize,
@@ -162,112 +206,100 @@ impl<'a> GwritePerTarget<'a> {
         Self { dst, len: 0 }
     }
 
-    /// Appends one entry. `None`, with nothing written, when `data` is over
-    /// 255 bytes or the entry does not fit.
-    pub fn push(&mut self, id: Id, addr: u16, data: &[u8]) -> Option<()> {
-        if data.len() > u8::MAX as usize {
-            return None;
-        }
+    /// Appends one entry. `NoRoom` when the entry does not fit. Nothing is
+    /// written on an error, and the builder can still be used.
+    pub fn push(&mut self, id: Id, addr: u16, data: &[u8]) -> Result<(), Error> {
         let end = self.len + 4 + data.len();
-        if cap(self.dst) < end {
-            return None;
-        }
-        let e = &mut self.dst[self.len..end];
+        let e = &mut room(self.dst, end)?[self.len..];
         e[0] = id.as_byte();
         e[1..3].copy_from_slice(&addr.to_le_bytes());
+        // The payload limit keeps `data` under 249 bytes.
         e[3] = data.len() as u8;
         e[4..].copy_from_slice(data);
         self.len = end;
-        Some(())
+        Ok(())
     }
 
-    /// The payload length; `None` when no entry was pushed.
-    pub fn finish(self) -> Option<usize> {
-        (self.len > 0).then_some(self.len)
+    /// The payload length. `Empty` when no entry was pushed.
+    pub fn finish(self) -> Result<usize, Error> {
+        if self.len > 0 {
+            Ok(self.len)
+        } else {
+            Err(Error::Empty)
+        }
     }
-}
-
-/// A MGMT payload of the sub-op byte alone.
-#[inline]
-fn mgmt_bare(dst: &mut [u8], op: MgmtOp) -> Option<usize> {
-    if cap(dst) < 1 {
-        return None;
-    }
-    dst[0] = op as u8;
-    Some(1)
 }
 
 /// MGMT SAVE: `sub-op(1)`, no args.
 #[inline]
-pub fn mgmt_save(dst: &mut [u8]) -> Option<usize> {
-    mgmt_bare(dst, MgmtOp::Save)
+pub fn mgmt_save(dst: &mut [u8]) -> Result<usize, Error> {
+    room(dst, 1)?[0] = MgmtOp::Save as u8;
+    Ok(1)
 }
 
 /// MGMT FACTORY: `sub-op(1)`, no args.
 #[inline]
-pub fn mgmt_factory(dst: &mut [u8]) -> Option<usize> {
-    mgmt_bare(dst, MgmtOp::Factory)
+pub fn mgmt_factory(dst: &mut [u8]) -> Result<usize, Error> {
+    room(dst, 1)?[0] = MgmtOp::Factory as u8;
+    Ok(1)
 }
 
 /// MGMT ENUM: `sub-op(1) prefix_len(1)` in bits (0..=128), then the
-/// `ceil(prefix_len/8)`-byte LSB-first prefix.
-pub fn mgmt_enum(dst: &mut [u8], prefix_len: u8, prefix: &[u8; wire::UID_LEN]) -> Option<usize> {
+/// `ceil(prefix_len/8)`-byte LSB-first prefix. `BadArg` when `prefix_len` is
+/// over 128.
+pub fn mgmt_enum(
+    dst: &mut [u8],
+    prefix_len: u8,
+    prefix: &[u8; wire::UID_LEN],
+) -> Result<usize, Error> {
     if prefix_len > (wire::UID_LEN * 8) as u8 {
-        return None;
+        return Err(Error::BadArg);
     }
     let n = prefix_len.div_ceil(8) as usize;
     let total = 2 + n;
-    if cap(dst) < total {
-        return None;
-    }
-    dst[0] = MgmtOp::Enum as u8;
-    dst[1] = prefix_len;
-    dst[2..total].copy_from_slice(&prefix[..n]);
-    Some(total)
+    let p = room(dst, total)?;
+    p[0] = MgmtOp::Enum as u8;
+    p[1] = prefix_len;
+    p[2..].copy_from_slice(&prefix[..n]);
+    Ok(total)
 }
 
 /// MGMT REBOOT: `sub-op(1) mode(1)`, plus `baud(1)` into the bootloader.
-pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: Reboot<B>) -> Option<usize> {
+pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: Reboot<B>) -> Result<usize, Error> {
     match reboot {
         Reboot::App => {
-            let [op, mode] = dst.first_chunk_mut()?;
-            *op = MgmtOp::Reboot as u8;
-            *mode = Reboot::MODE_APP;
-            Some(2)
+            room(dst, 2)?.copy_from_slice(&[MgmtOp::Reboot as u8, Reboot::MODE_APP]);
+            Ok(2)
         }
         Reboot::Bootloader(baud) => {
-            let [op, mode, rate] = dst.first_chunk_mut()?;
-            *op = MgmtOp::Reboot as u8;
-            *mode = Reboot::MODE_BOOTLOADER;
-            *rate = baud.into();
-            Some(3)
+            let rate = baud.into();
+            room(dst, 3)?.copy_from_slice(&[MgmtOp::Reboot as u8, Reboot::MODE_BOOTLOADER, rate]);
+            Ok(3)
         }
     }
 }
 
-/// MGMT ASSIGN: `sub-op(1) uid(16) new_id(1)`. `new_id` range is the
-/// matcher's verdict (a nackable `validation`), not a build gate.
-pub fn mgmt_assign(dst: &mut [u8], uid: &[u8; wire::UID_LEN], new_id: u8) -> Option<usize> {
+/// MGMT ASSIGN: `sub-op(1) uid(16) new_id(1)`. The servo checks `new_id`.
+pub fn mgmt_assign(dst: &mut [u8], uid: &[u8; wire::UID_LEN], new_id: u8) -> Result<usize, Error> {
     let total = 2 + wire::UID_LEN;
-    if cap(dst) < total {
-        return None;
-    }
-    dst[0] = MgmtOp::Assign as u8;
-    dst[1..1 + wire::UID_LEN].copy_from_slice(uid);
-    dst[1 + wire::UID_LEN] = new_id;
-    Some(total)
+    let p = room(dst, total)?;
+    p[0] = MgmtOp::Assign as u8;
+    p[1..1 + wire::UID_LEN].copy_from_slice(uid);
+    p[1 + wire::UID_LEN] = new_id;
+    Ok(total)
 }
 
-/// MGMT CAL: `sub-op(1) gap_us(2 LE) gaps(1)`. Zero in either field
-/// is no train - rejected here as the parser rejects it.
-pub fn mgmt_cal(dst: &mut [u8], gap_us: u16, gaps: u8) -> Option<usize> {
-    if gap_us == 0 || gaps == 0 || cap(dst) < 4 {
-        return None;
+/// MGMT CAL: `sub-op(1) gap_us(2 LE) gaps(1)`. `BadArg` for a zero in
+/// either field, which the parser rejects too.
+pub fn mgmt_cal(dst: &mut [u8], gap_us: u16, gaps: u8) -> Result<usize, Error> {
+    if gap_us == 0 || gaps == 0 {
+        return Err(Error::BadArg);
     }
-    dst[0] = MgmtOp::Cal as u8;
-    dst[1..3].copy_from_slice(&gap_us.to_le_bytes());
-    dst[3] = gaps;
-    Some(4)
+    let p = room(dst, 4)?;
+    p[0] = MgmtOp::Cal as u8;
+    p[1..3].copy_from_slice(&gap_us.to_le_bytes());
+    p[3] = gaps;
+    Ok(4)
 }
 
 #[cfg(test)]
@@ -343,7 +375,7 @@ mod tests {
         let g = group::GreadUniform::parse(fb(&b[..n])).unwrap();
         assert_eq!((g.addr, g.count), (0x0084, 8));
         assert!(g.ids().eq(ids));
-        assert_eq!(gread_uniform(&mut b, 0x0084, 8, &[]), None);
+        assert_eq!(gread_uniform(&mut b, 0x0084, 8, &[]), Err(Error::Empty));
     }
 
     #[test]
@@ -364,7 +396,7 @@ mod tests {
         let n = gread_per_target(&mut b, &ts).unwrap();
         let g = group::GreadPerTarget::parse(fb(&b[..n])).unwrap();
         assert!(g.iter().eq(ts));
-        assert_eq!(gread_per_target(&mut b, &[]), None);
+        assert_eq!(gread_per_target(&mut b, &[]), Err(Error::Empty));
     }
 
     #[test]
@@ -408,10 +440,10 @@ mod tests {
         let mut b = [0u8; 32];
         // count 0 has no stride; wrong-length data breaks it; a bare head
         // would parse as ragged/empty.
-        assert!(GwriteUniform::new(&mut b, 0, 0).is_none());
+        assert_eq!(GwriteUniform::new(&mut b, 0, 0).err(), Some(Error::BadArg));
         let mut w = GwriteUniform::new(&mut b, 0, 4).unwrap();
-        assert!(w.push(Id::new(1), &[1, 2]).is_none());
-        assert!(w.finish().is_none());
+        assert_eq!(w.push(Id::new(1), &[1, 2]), Err(Error::WrongLen));
+        assert_eq!(w.finish(), Err(Error::Empty));
     }
 
     #[test]
@@ -423,7 +455,7 @@ mod tests {
         let n = w.finish().unwrap();
         let g = group::GwritePerTarget::parse(fb(&b[..n])).unwrap();
         assert_eq!(g.find(Id::new(4)).unwrap().data, fb(&[1, 2, 3, 4]));
-        assert!(GwritePerTarget::new(&mut b).finish().is_none());
+        assert_eq!(GwritePerTarget::new(&mut b).finish(), Err(Error::Empty));
     }
 
     #[test]
@@ -436,8 +468,8 @@ mod tests {
         let n = mgmt_factory(&mut b).unwrap();
         let m = MgmtReq::parse(fb(&b[..n])).unwrap();
         assert_eq!((m.op, m.args), (MgmtOp::Factory, fb(&[])));
-        assert_eq!(mgmt_save(&mut []), None);
-        assert_eq!(mgmt_factory(&mut []), None);
+        assert_eq!(mgmt_save(&mut []), Err(Error::NoRoom));
+        assert_eq!(mgmt_factory(&mut []), Err(Error::NoRoom));
 
         let mut prefix = [0u8; wire::UID_LEN];
         prefix[0] = 0b0000_0101;
@@ -446,7 +478,7 @@ mod tests {
         let e = EnumReq::parse(m.args).unwrap();
         assert_eq!(e.prefix_len, 3);
         assert_eq!(e.prefix, fb(&prefix[..1]));
-        assert_eq!(mgmt_enum(&mut b, 129, &prefix), None);
+        assert_eq!(mgmt_enum(&mut b, 129, &prefix), Err(Error::BadArg));
 
         let uid = [7u8; wire::UID_LEN];
         let n = mgmt_assign(&mut b, &uid, 9).unwrap();
@@ -456,8 +488,8 @@ mod tests {
         let n = mgmt_cal(&mut b, 400, 8).unwrap();
         let c = CalReq::parse(MgmtReq::parse(fb(&b[..n])).unwrap().args).unwrap();
         assert_eq!((c.gap_us, c.gaps), (400, 8));
-        assert_eq!(mgmt_cal(&mut b, 0, 8), None);
-        assert_eq!(mgmt_cal(&mut b, 400, 0), None);
+        assert_eq!(mgmt_cal(&mut b, 0, 8), Err(Error::BadArg));
+        assert_eq!(mgmt_cal(&mut b, 400, 0), Err(Error::BadArg));
 
         for r in [Reboot::App, Reboot::Bootloader(Rate::Fast)] {
             let n = mgmt_reboot(&mut b, r).unwrap();
@@ -487,9 +519,9 @@ mod tests {
     #[test]
     fn reboot_with_plain_u8_takes_any_index() {
         let mut b = [0u8; 4];
-        assert_eq!(mgmt_reboot(&mut b, Reboot::Bootloader(0xFFu8)), Some(3));
+        assert_eq!(mgmt_reboot(&mut b, Reboot::Bootloader(0xFFu8)), Ok(3));
         assert_eq!(b[..3], [MgmtOp::Reboot as u8, 1, 0xFF]);
-        assert_eq!(mgmt_reboot(&mut b, Reboot::<u8>::App), Some(2));
+        assert_eq!(mgmt_reboot(&mut b, Reboot::<u8>::App), Ok(2));
         assert_eq!(b[..2], [MgmtOp::Reboot as u8, 0]);
         assert_eq!(
             Reboot::<u8>::parse(fb(&[1, 0xFF])),
@@ -499,7 +531,10 @@ mod tests {
         for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
             assert_eq!(Reboot::<u8>::parse(fb(bad)), None, "{bad:?}");
         }
-        assert_eq!(mgmt_reboot(&mut b[..2], Reboot::Bootloader(1u8)), None);
+        assert_eq!(
+            mgmt_reboot(&mut b[..2], Reboot::Bootloader(1u8)),
+            Err(Error::NoRoom)
+        );
     }
 
     #[test]
@@ -508,8 +543,8 @@ mod tests {
         // in a roomier buffer.
         let mut b = [0u8; 300];
         let ids = [Id::new(1); 250];
-        assert_eq!(gread_uniform(&mut b, 0, 2, &ids), None);
+        assert_eq!(gread_uniform(&mut b, 0, 2, &ids), Err(Error::NoRoom));
         // One shy of the full unicast space fits: 4 + 248 = 252.
-        assert_eq!(gread_uniform(&mut b, 0, 2, &ids[..248]), Some(252));
+        assert_eq!(gread_uniform(&mut b, 0, 2, &ids[..248]), Ok(252));
     }
 }
