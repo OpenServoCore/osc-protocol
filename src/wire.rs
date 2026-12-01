@@ -1,8 +1,6 @@
 //! osc-native wire primitives: ID, packed `INST` byte, and frame span math.
 //! Layout only - no buffering.
 
-use crate::bytes::FrameBytes;
-
 /// Frame ID byte. `0x01..=0xF9` unicast, `0xFE` broadcast; `0x00`/`0xFF` and
 /// `0xFA..=0xFD` never address a servo on the wire.
 #[repr(transparent)]
@@ -322,24 +320,6 @@ pub const UID_LEN: usize = 16;
 /// the collision garble the walk descends on.
 pub const ENUM_REPLY_SLOTS: u8 = 16;
 
-/// TEL burst payload flags byte (`payload[1]`) bit 0: LAST frame of the
-/// burst, the line frees after it. Rest reserved 0.
-pub const STREAM_FLAG_LAST: u8 = 1 << 0;
-
-/// True iff this frame ends a TEL burst: a `Stream` status whose payload
-/// flags byte carries the LAST bit.
-#[inline]
-pub fn stream_last(inst: Inst, payload: FrameBytes<'_>) -> bool {
-    inst.result() == Some(ResultCode::Stream)
-        && payload.u8_at(1).is_some_and(|f| f & STREAM_FLAG_LAST != 0)
-}
-
-/// TEL frame payload: a `STREAM_HDR`-byte head (seq, flags, the
-/// first row's tick), then the rows, one per control tick, each the bytes
-/// of its chunks ([`crate::tel::Chunks`]). The row count is implicit in
-/// `LEN`; see [`crate::tel::StreamFrame`].
-pub const STREAM_HDR: usize = 4;
-
 /// Bit-times per character on the wire: start, 8 data, stop.
 pub const CHAR_BIT_TIMES: u32 = 10;
 
@@ -485,25 +465,6 @@ mod tests {
         assert_eq!(s.as_byte(), 0x80);
         assert!(!s.alert());
         assert_eq!(s.result(), Some(ResultCode::Ok));
-    }
-
-    #[test]
-    fn stream_last_detects_the_burst_end() {
-        let s = Inst::status(ResultCode::Stream, false);
-        assert!(stream_last(
-            s,
-            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
-        ));
-        assert!(!stream_last(s, FrameBytes::from(&[0u8, 0x02][..])));
-        assert!(!stream_last(s, FrameBytes::from(&[0u8][..])));
-        assert!(!stream_last(
-            Inst::status(ResultCode::Ok, false),
-            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
-        ));
-        assert!(!stream_last(
-            Inst::instruction(Opcode::Ping, 0),
-            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
-        ));
     }
 
     #[test]
