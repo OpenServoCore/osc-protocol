@@ -214,36 +214,33 @@ impl<'a> EnumReq<'a> {
     }
 }
 
+/// The `mode` byte of [`RebootReq::App`].
+pub const REBOOT_MODE_APP: u8 = 0;
+/// The `mode` byte of [`RebootReq::Bootloader`].
+pub const REBOOT_MODE_BOOTLOADER: u8 = 1;
+
 /// MGMT REBOOT args: `mode(1)`, then for the bootloader the `baud(1)` index
-/// it runs at. Both are required, so a host always names
-/// where the servo goes and at what rate.
+/// it runs at.
 ///
 /// The device defines the rate indexes. `B` is its own rate type, and the
 /// default `u8` takes any index as it is.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Reboot<B = u8> {
+pub enum RebootReq<B = u8> {
     /// Restart into the application.
     App,
     /// Restart into the bootloader, running at this rate.
     Bootloader(B),
 }
 
-impl Reboot {
-    /// `mode` byte for [`Reboot::App`].
-    pub const MODE_APP: u8 = 0;
-    /// `mode` byte for [`Reboot::Bootloader`].
-    pub const MODE_BOOTLOADER: u8 = 1;
-}
-
-impl<B: TryFrom<u8>> Reboot<B> {
+impl<B: TryFrom<u8>> RebootReq<B> {
     /// `None` for an unknown mode, a baud index `B` does not take, or the
     /// wrong length.
     #[inline]
     pub fn parse(args: FrameBytes<'_>) -> Option<Self> {
         match (args.len(), args.u8_at(0)?) {
-            (1, Reboot::MODE_APP) => Some(Reboot::App),
-            (2, Reboot::MODE_BOOTLOADER) => {
-                Some(Reboot::Bootloader(B::try_from(args.u8_at(1)?).ok()?))
+            (1, REBOOT_MODE_APP) => Some(RebootReq::App),
+            (2, REBOOT_MODE_BOOTLOADER) => {
+                Some(RebootReq::Bootloader(B::try_from(args.u8_at(1)?).ok()?))
             }
             _ => None,
         }

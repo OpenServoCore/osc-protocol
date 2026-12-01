@@ -15,7 +15,7 @@
 
 use core::fmt;
 
-use crate::frame::Reboot;
+use crate::frame::{REBOOT_MODE_APP, REBOOT_MODE_BOOTLOADER, RebootReq};
 use crate::group::{GreadProfileTarget, GreadTarget};
 use crate::wire::{self, Id, MgmtOp};
 
@@ -265,15 +265,15 @@ pub fn mgmt_enum(
 }
 
 /// MGMT REBOOT: `sub-op(1) mode(1)`, plus `baud(1)` into the bootloader.
-pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: Reboot<B>) -> Result<usize, Error> {
+pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: RebootReq<B>) -> Result<usize, Error> {
     match reboot {
-        Reboot::App => {
-            room(dst, 2)?.copy_from_slice(&[MgmtOp::Reboot as u8, Reboot::MODE_APP]);
+        RebootReq::App => {
+            room(dst, 2)?.copy_from_slice(&[MgmtOp::Reboot as u8, REBOOT_MODE_APP]);
             Ok(2)
         }
-        Reboot::Bootloader(baud) => {
+        RebootReq::Bootloader(baud) => {
             let rate = baud.into();
-            room(dst, 3)?.copy_from_slice(&[MgmtOp::Reboot as u8, Reboot::MODE_BOOTLOADER, rate]);
+            room(dst, 3)?.copy_from_slice(&[MgmtOp::Reboot as u8, REBOOT_MODE_BOOTLOADER, rate]);
             Ok(3)
         }
     }
@@ -497,48 +497,48 @@ mod tests {
         assert_eq!(mgmt_cal(&mut b, 0, 8), Err(Error::BadArg));
         assert_eq!(mgmt_cal(&mut b, 400, 0), Err(Error::BadArg));
 
-        for r in [Reboot::App, Reboot::Bootloader(Rate::Fast)] {
+        for r in [RebootReq::App, RebootReq::Bootloader(Rate::Fast)] {
             let n = mgmt_reboot(&mut b, r).unwrap();
             let m = MgmtReq::parse(fb(&b[..n])).unwrap();
             assert_eq!(m.op, MgmtOp::Reboot);
-            assert_eq!(Reboot::parse(m.args), Some(r));
+            assert_eq!(RebootReq::parse(m.args), Some(r));
         }
-        for r in [Reboot::App, Reboot::Bootloader(0xA5u8)] {
+        for r in [RebootReq::App, RebootReq::Bootloader(0xA5u8)] {
             let n = mgmt_reboot(&mut b, r).unwrap();
             let m = MgmtReq::parse(fb(&b[..n])).unwrap();
-            assert_eq!(Reboot::parse(m.args), Some(r));
+            assert_eq!(RebootReq::parse(m.args), Some(r));
         }
     }
 
     #[test]
     fn reboot_args_name_the_mode_and_the_bootloader_rate() {
-        assert_eq!(Reboot::<Rate>::parse(fb(&[0])), Some(Reboot::App));
+        assert_eq!(RebootReq::<Rate>::parse(fb(&[0])), Some(RebootReq::App));
         assert_eq!(
-            Reboot::parse(fb(&[1, 2])),
-            Some(Reboot::Bootloader(Rate::Fast))
+            RebootReq::parse(fb(&[1, 2])),
+            Some(RebootReq::Bootloader(Rate::Fast))
         );
         for bad in [&[][..], &[1], &[1, 3], &[0, 0], &[2, 0], &[1, 2, 0]] {
-            assert_eq!(Reboot::<Rate>::parse(fb(bad)), None, "{bad:?}");
+            assert_eq!(RebootReq::<Rate>::parse(fb(bad)), None, "{bad:?}");
         }
     }
 
     #[test]
     fn reboot_with_plain_u8_takes_any_index() {
         let mut b = [0u8; 4];
-        assert_eq!(mgmt_reboot(&mut b, Reboot::Bootloader(0xFFu8)), Ok(3));
+        assert_eq!(mgmt_reboot(&mut b, RebootReq::Bootloader(0xFFu8)), Ok(3));
         assert_eq!(b[..3], [MgmtOp::Reboot as u8, 1, 0xFF]);
-        assert_eq!(mgmt_reboot(&mut b, Reboot::<u8>::App), Ok(2));
+        assert_eq!(mgmt_reboot(&mut b, RebootReq::<u8>::App), Ok(2));
         assert_eq!(b[..2], [MgmtOp::Reboot as u8, 0]);
         assert_eq!(
-            Reboot::<u8>::parse(fb(&[1, 0xFF])),
-            Some(Reboot::Bootloader(0xFF))
+            RebootReq::<u8>::parse(fb(&[1, 0xFF])),
+            Some(RebootReq::Bootloader(0xFF))
         );
-        assert_eq!(Reboot::<u8>::parse(fb(&[0])), Some(Reboot::App));
+        assert_eq!(RebootReq::<u8>::parse(fb(&[0])), Some(RebootReq::App));
         for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
-            assert_eq!(Reboot::<u8>::parse(fb(bad)), None, "{bad:?}");
+            assert_eq!(RebootReq::<u8>::parse(fb(bad)), None, "{bad:?}");
         }
         assert_eq!(
-            mgmt_reboot(&mut b[..2], Reboot::Bootloader(1u8)),
+            mgmt_reboot(&mut b[..2], RebootReq::Bootloader(1u8)),
             Err(Error::NoRoom)
         );
     }
