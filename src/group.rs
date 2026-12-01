@@ -492,8 +492,55 @@ mod tests {
         // Trailing byte past the last whole entry.
         let ragged = [0x80, 0x01, 4, 1, 1, 2, 3, 4, 2];
         assert!(GwriteUniform::parse(fb(&ragged)).is_none());
-        // count 0 has no valid stride.
-        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 0])).is_none());
+        // A zero count, with bytes after the head that would be two IDs.
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 0, 1, 2])).is_none());
+        // A head with a good count and no entry.
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 4])).is_none());
+        // A short head.
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01])).is_none());
+    }
+
+    #[test]
+    fn gwrite_per_target_takes_an_entry_with_no_data() {
+        // id 3 addr 0x0010 count 0, then id 4 addr 0x0100 count 1 [7].
+        let p = [3, 0x10, 0x00, 0, 4, 0x00, 0x01, 1, 7];
+        let g = GwritePerTarget::parse(fb(&p)).unwrap();
+        assert_eq!(g.iter().count(), 2);
+        let t = g.find(Id::new(3)).unwrap();
+        assert_eq!((t.addr, t.data), (0x0010, fb(&[])));
+        assert_eq!(g.find(Id::new(4)).unwrap().data, fb(&[7]));
+    }
+
+    /// An ID may be listed twice. The first entry is the servo's.
+    #[test]
+    fn a_duplicate_id_resolves_to_its_first_entry() {
+        let g = GreadUniform::parse(fb(&[0x84, 0x00, 0x08, 0x00, 7, 5, 7])).unwrap();
+        assert_eq!(g.slot_of(Id::new(7)), Some(0));
+        assert_eq!(g.slot_of(Id::new(5)), Some(1));
+
+        let g = GreadProfileUniform::parse(fb(&[2, 7, 5, 7])).unwrap();
+        assert_eq!(g.slot_of(Id::new(7)), Some(0));
+
+        let p = [7, 0x00, 0x02, 0x04, 0x00, 7, 0x10, 0x00, 0x02, 0x00];
+        let (slot, t) = GreadPerTarget::parse(fb(&p))
+            .unwrap()
+            .find(Id::new(7))
+            .unwrap();
+        assert_eq!((slot, t.addr), (0, 0x0200));
+
+        let g = GreadProfilePerTarget::parse(fb(&[7, 1, 7, 3])).unwrap();
+        let (slot, t) = g.find(Id::new(7)).unwrap();
+        assert_eq!((slot, t.slot), (0, 1));
+
+        let g = GwriteUniform::parse(fb(&[0x80, 0x01, 1, 7, 0xAA, 7, 0xBB])).unwrap();
+        assert_eq!(g.find(Id::new(7)), Some(fb(&[0xAA])));
+
+        let p = [7, 0x00, 0x00, 1, 0xAA, 7, 0x00, 0x01, 1, 0xBB];
+        let t = GwritePerTarget::parse(fb(&p))
+            .unwrap()
+            .find(Id::new(7))
+            .unwrap();
+        assert_eq!((t.addr, t.data), (0x0000, fb(&[0xAA])));
     }
 
     #[test]
@@ -527,19 +574,6 @@ mod tests {
         let p = [3, 0x00, 0x00, 2, 0xAA, 0xBB, 4, 0x00, 0x01, 4, 1, 2, 3];
         assert!(GwritePerTarget::parse(fb(&p)).is_none());
         assert!(GwritePerTarget::parse(fb(&[])).is_none());
-    }
-
-    #[test]
-    fn gwrite_uniform_goal_position_hot_path() {
-        // One goal position (addr 0x0074) per servo, 4 B each, 3 servos.
-        let p = [
-            0x74, 0x00, 4, // addr, count
-            1, 0x00, 0x08, 0x00, 0x00, // id 1
-            2, 0x00, 0x0C, 0x00, 0x00, // id 2 (middle)
-            3, 0x00, 0x10, 0x00, 0x00, // id 3
-        ];
-        let g = GwriteUniform::parse(fb(&p)).unwrap();
-        assert_eq!(g.find(Id::new(2)), Some(fb(&[0x00, 0x0C, 0x00, 0x00])));
     }
 
     /// Every group payload parses identically no matter where the ring seam

@@ -150,6 +150,21 @@ mod tests {
             assert_eq!(s, FrameBytes::from(&full[1..5]));
             assert_eq!(fb.sub(4, 3), None);
             assert_eq!(fb.sub(0, full.len()), Some(fb));
+            // An empty range is fine anywhere up to the end, and not past it.
+            assert_eq!(fb.sub(full.len(), 0), Some(FrameBytes::from(&[][..])));
+            assert_eq!(fb.sub(full.len() + 1, 0), None);
+            // A range whose end overflows is out of the view.
+            assert_eq!(fb.sub(usize::MAX, 2), None);
+            assert_eq!(fb.sub(2, usize::MAX), None);
         }
+    }
+
+    #[test]
+    fn segments_are_the_two_slices_as_given() {
+        let full = [1, 2, 3, 4];
+        let fb = FrameBytes::new(&full[..3], &full[3..]);
+        assert_eq!(fb.segments(), (&full[..3], &full[3..]));
+        assert_eq!(FrameBytes::from(&full[..]).segments(), (&full[..], &[][..]));
+        assert!(fb.bytes().eq(full));
     }
 }

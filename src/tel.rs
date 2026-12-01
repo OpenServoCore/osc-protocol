@@ -173,6 +173,9 @@ mod tests {
         assert_eq!(c.offset(0x228, 2), None);
         assert_eq!(c.offset(0x226, 4), None, "straddles a chunk end");
         assert_eq!(Chunks::NONE.offset(0, 2), None);
+        // The second chunk's bytes follow the first chunk's in a row.
+        assert_eq!(Chunks::one(0x224, 4).offset(0x244, 4), None);
+        assert_eq!(Chunks::one(0x224, 4).row_bytes(), 4);
     }
 
     #[test]
@@ -194,6 +197,12 @@ mod tests {
         assert_eq!(rows.next(), Some(&[1, 0][..]));
         assert_eq!(rows.nth(1), Some(&[3, 0][..]));
         assert_eq!(rows.next(), None);
+        let mut more = p;
+        more[1] = 0;
+        assert!(!StreamFrame::parse(&more, 2).expect("a frame").last);
+        // Only bit 0 of the flags byte is the LAST flag.
+        more[1] = 0xFE;
+        assert!(!StreamFrame::parse(&more, 2).expect("a frame").last);
         assert!(StreamFrame::parse(&p, 4).is_none(), "a ragged remainder");
         assert!(StreamFrame::parse(&p[..4], 2).is_none(), "no row");
         assert!(StreamFrame::parse(&p[..3], 2).is_none(), "no head");

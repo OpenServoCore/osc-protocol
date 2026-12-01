@@ -309,11 +309,10 @@ mod tests {
     use crate::frame::{AssignReq, CalReq, EnumReq, MgmtReq, ProfileReq, ReadReq, WriteReq};
     use crate::group;
 
-    /// A device's own rate type with three indexes, so it refuses index 3.
+    /// A device's own rate type, as a `mgmt_reboot` caller would have one.
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     enum Rate {
         Slow,
-        Mid,
         Fast,
     }
 
@@ -322,7 +321,6 @@ mod tests {
         fn try_from(b: u8) -> Result<Self, ()> {
             match b {
                 0 => Ok(Rate::Slow),
-                1 => Ok(Rate::Mid),
                 2 => Ok(Rate::Fast),
                 _ => Err(()),
             }
@@ -331,12 +329,26 @@ mod tests {
 
     impl From<Rate> for u8 {
         fn from(r: Rate) -> u8 {
-            r as u8
+            match r {
+                Rate::Slow => 0,
+                Rate::Fast => 2,
+            }
         }
     }
 
     fn fb(b: &[u8]) -> FrameBytes<'_> {
         FrameBytes::from(b)
+    }
+
+    /// Runs `build` on a buffer of exactly the payload's size, and on one a
+    /// byte shorter, which must be refused with nothing written.
+    fn exact_fit(len: usize, build: impl Fn(&mut [u8]) -> Result<usize, Error>) {
+        let mut b = [0xEE; 300];
+        assert_eq!(build(&mut b[..len]), Ok(len));
+        assert_eq!(b[len], 0xEE, "a byte past the payload was written");
+        let mut short = [0xEE; 300];
+        assert_eq!(build(&mut short[..len - 1]), Err(Error::NoRoom));
+        assert_eq!(short, [0xEE; 300], "a refused build wrote bytes");
     }
 
     #[test]
@@ -347,6 +359,7 @@ mod tests {
         assert_eq!(&b[..n], &[0x00, 0x02, 0x08, 0x00]);
         let r = ReadReq::parse(fb(&b[..n])).unwrap();
         assert_eq!((r.addr, r.count), (0x0200, 8));
+        exact_fit(4, |d| read(d, 0x0200, 8));
     }
 
     #[test]
@@ -354,6 +367,7 @@ mod tests {
         let mut b = [0u8; 4];
         let n = read_profile(&mut b, 2).unwrap();
         assert_eq!(ProfileReq::parse(fb(&b[..n])).unwrap().slot, 2);
+        exact_fit(1, |d| read_profile(d, 2));
     }
 
     #[test]
@@ -365,6 +379,16 @@ mod tests {
         let w = WriteReq::parse(fb(&b[..n])).unwrap();
         assert_eq!(w.addr, 0x0180);
         assert_eq!(w.data, fb(&[0x2C, 0x01]));
+        exact_fit(4, |d| write(d, 0x0180, &[0x2C, 0x01]));
+        // A WRITE of no bytes is the address alone.
+        assert_eq!(write(&mut b, 0x0180, &[]), Ok(2));
+    }
+
+    #[test]
+    fn write_holds_the_payload_limit() {
+        let mut b = [0u8; 300];
+        assert_eq!(write(&mut b, 0, &[0; 250]), Ok(252));
+        assert_eq!(write(&mut b, 0, &[0; 251]), Err(Error::NoRoom));
     }
 
     #[test]
@@ -375,7 +399,20 @@ mod tests {
         let g = group::GreadUniform::parse(fb(&b[..n])).unwrap();
         assert_eq!((g.addr, g.count), (0x0084, 8));
         assert!(g.ids().eq(ids));
+        exact_fit(7, |d| gread_uniform(d, 0x0084, 8, &ids));
+        // No ID is an argument error, whatever the room.
         assert_eq!(gread_uniform(&mut b, 0x0084, 8, &[]), Err(Error::Empty));
+        assert_eq!(gread_uniform(&mut [], 0x0084, 8, &[]), Err(Error::Empty));
+        assert_eq!(group::GreadUniform::parse(fb(&b[..4])), None);
+    }
+
+    #[test]
+    fn gread_uniform_holds_the_payload_limit() {
+        // 248 IDs fill the payload, which is every unicast address but one.
+        let mut b = [0u8; 300];
+        let ids = [Id::new(1); 249];
+        assert_eq!(gread_uniform(&mut b, 0, 2, &ids[..248]), Ok(252));
+        assert_eq!(gread_uniform(&mut b, 0, 2, &ids), Err(Error::NoRoom));
     }
 
     #[test]
@@ -396,7 +433,21 @@ mod tests {
         let n = gread_per_target(&mut b, &ts).unwrap();
         let g = group::GreadPerTarget::parse(fb(&b[..n])).unwrap();
         assert!(g.iter().eq(ts));
+        exact_fit(10, |d| gread_per_target(d, &ts));
         assert_eq!(gread_per_target(&mut b, &[]), Err(Error::Empty));
+    }
+
+    #[test]
+    fn gread_per_target_holds_the_payload_limit() {
+        // 50 targets of 5 bytes fit, the number the spec gives.
+        let mut b = [0u8; 300];
+        let t = GreadTarget {
+            id: Id::new(1),
+            addr: 0,
+            count: 1,
+        };
+        assert_eq!(gread_per_target(&mut b, &[t; 50]), Ok(250));
+        assert_eq!(gread_per_target(&mut b, &[t; 51]), Err(Error::NoRoom));
     }
 
     #[test]
@@ -407,6 +458,8 @@ mod tests {
         let g = group::GreadProfileUniform::parse(fb(&b[..n])).unwrap();
         assert_eq!(g.slot, 2);
         assert!(g.ids().eq(ids));
+        exact_fit(3, |d| gread_profile_uniform(d, 2, &ids));
+        assert_eq!(gread_profile_uniform(&mut b, 2, &[]), Err(Error::Empty));
 
         let ts = [
             GreadProfileTarget {
@@ -421,6 +474,25 @@ mod tests {
         let n = gread_profile_per_target(&mut b, &ts).unwrap();
         let g = group::GreadProfilePerTarget::parse(fb(&b[..n])).unwrap();
         assert!(g.iter().eq(ts));
+        exact_fit(4, |d| gread_profile_per_target(d, &ts));
+        assert_eq!(gread_profile_per_target(&mut b, &[]), Err(Error::Empty));
+    }
+
+    #[test]
+    fn gread_profile_forms_hold_the_payload_limit() {
+        let mut b = [0u8; 300];
+        let ids = [Id::new(1); 252];
+        assert_eq!(gread_profile_uniform(&mut b, 0, &ids[..251]), Ok(252));
+        assert_eq!(gread_profile_uniform(&mut b, 0, &ids), Err(Error::NoRoom));
+        let t = GreadProfileTarget {
+            id: Id::new(1),
+            slot: 0,
+        };
+        assert_eq!(gread_profile_per_target(&mut b, &[t; 126]), Ok(252));
+        assert_eq!(
+            gread_profile_per_target(&mut b, &[t; 127]),
+            Err(Error::NoRoom)
+        );
     }
 
     #[test]
@@ -430,23 +502,61 @@ mod tests {
         w.push(Id::new(1), &[1, 2, 3, 4]).unwrap();
         w.push(Id::new(2), &[5, 6, 7, 8]).unwrap();
         let n = w.finish().unwrap();
+        assert_eq!(n, 13);
         let g = group::GwriteUniform::parse(fb(&b[..n])).unwrap();
         assert_eq!((g.addr, g.count), (0x0180, 4));
+        assert_eq!(g.find(Id::new(1)), Some(fb(&[1, 2, 3, 4])));
         assert_eq!(g.find(Id::new(2)), Some(fb(&[5, 6, 7, 8])));
     }
 
+    /// The builder refuses each payload the parser rejects.
     #[test]
-    fn gwrite_uniform_gates_mirror_the_parser() {
+    fn gwrite_uniform_refuses_what_the_parser_rejects() {
         let mut b = [0u8; 32];
-        // count 0 has no stride; wrong-length data breaks it; a bare head
-        // would parse as ragged/empty.
+        // A zero count.
         assert_eq!(
             GwriteUniformBuilder::new(&mut b, 0, 0).err(),
             Some(Error::BadArg)
         );
+        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 0, 1, 2])), None);
+        // No room for the head.
+        assert_eq!(
+            GwriteUniformBuilder::new(&mut b[..2], 0, 4).err(),
+            Some(Error::NoRoom)
+        );
+        // Data that is not `count` bytes.
         let mut w = GwriteUniformBuilder::new(&mut b, 0, 4).unwrap();
         assert_eq!(w.push(Id::new(1), &[1, 2]), Err(Error::WrongLen));
+        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 4, 1, 1, 2])), None);
+        // A head with no entry.
         assert_eq!(w.finish(), Err(Error::Empty));
+        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 4])), None);
+    }
+
+    #[test]
+    fn gwrite_uniform_push_writes_nothing_when_it_refuses() {
+        // Room for the head and one entry of 4 bytes.
+        let mut b = [0xEE; 16];
+        let mut w = GwriteUniformBuilder::new(&mut b[..8], 0x0180, 4).unwrap();
+        assert_eq!(w.push(Id::new(1), &[1, 2, 3]), Err(Error::WrongLen));
+        w.push(Id::new(1), &[1, 2, 3, 4]).unwrap();
+        assert_eq!(w.push(Id::new(2), &[5, 6, 7, 8]), Err(Error::NoRoom));
+        // The builder is still good after a refused push.
+        assert_eq!(w.finish(), Ok(8));
+        assert_eq!(b[..8], [0x80, 0x01, 4, 1, 1, 2, 3, 4]);
+        assert_eq!(b[8..], [0xEE; 8]);
+    }
+
+    #[test]
+    fn gwrite_uniform_holds_the_payload_limit() {
+        // 49 entries of 4 bytes fit, the number the spec gives.
+        let mut b = [0u8; 300];
+        let mut w = GwriteUniformBuilder::new(&mut b, 0, 4).unwrap();
+        for _ in 0..49 {
+            w.push(Id::new(1), &[0; 4]).unwrap();
+        }
+        assert_eq!(w.push(Id::new(1), &[0; 4]), Err(Error::NoRoom));
+        assert_eq!(w.finish(), Ok(248));
     }
 
     #[test]
@@ -456,8 +566,12 @@ mod tests {
         w.push(Id::new(3), 0x0000, &[0xAA, 0xBB]).unwrap();
         w.push(Id::new(4), 0x0100, &[1, 2, 3, 4]).unwrap();
         let n = w.finish().unwrap();
+        assert_eq!(n, 14);
         let g = group::GwritePerTarget::parse(fb(&b[..n])).unwrap();
-        assert_eq!(g.find(Id::new(4)).unwrap().data, fb(&[1, 2, 3, 4]));
+        let t = g.find(Id::new(3)).unwrap();
+        assert_eq!((t.addr, t.data), (0x0000, fb(&[0xAA, 0xBB])));
+        let t = g.find(Id::new(4)).unwrap();
+        assert_eq!((t.addr, t.data), (0x0100, fb(&[1, 2, 3, 4])));
         assert_eq!(
             GwritePerTargetBuilder::new(&mut b).finish(),
             Err(Error::Empty)
@@ -465,92 +579,125 @@ mod tests {
     }
 
     #[test]
-    fn mgmt_forms_round_trip() {
-        let mut b = [0u8; 24];
+    fn gwrite_per_target_push_writes_nothing_when_it_refuses() {
+        let mut b = [0xEE; 16];
+        let mut w = GwritePerTargetBuilder::new(&mut b[..6]);
+        w.push(Id::new(3), 0x0010, &[0xAA]).unwrap();
+        assert_eq!(w.push(Id::new(4), 0x0100, &[]), Err(Error::NoRoom));
+        assert_eq!(w.finish(), Ok(5));
+        assert_eq!(b[..5], [3, 0x10, 0x00, 1, 0xAA]);
+        assert_eq!(b[5..], [0xEE; 11]);
+    }
 
+    #[test]
+    fn gwrite_per_target_holds_the_payload_limit() {
+        let mut b = [0u8; 300];
+        let mut w = GwritePerTargetBuilder::new(&mut b);
+        w.push(Id::new(1), 0, &[0; 244]).unwrap();
+        // 248 bytes are used. An entry of no data needs 4 more and fits,
+        // and nothing fits after it.
+        assert_eq!(w.push(Id::new(2), 0, &[0; 1]), Err(Error::NoRoom));
+        w.push(Id::new(2), 0, &[]).unwrap();
+        assert_eq!(w.push(Id::new(3), 0, &[]), Err(Error::NoRoom));
+        assert_eq!(w.finish(), Ok(252));
+        // One entry cannot hold more than 248 bytes of data.
+        let mut w = GwritePerTargetBuilder::new(&mut b);
+        assert_eq!(w.push(Id::new(1), 0, &[0; 249]), Err(Error::NoRoom));
+        w.push(Id::new(1), 0, &[0; 248]).unwrap();
+        assert_eq!(w.finish(), Ok(252));
+    }
+
+    #[test]
+    fn mgmt_save_and_factory_have_no_args() {
+        let mut b = [0u8; 4];
         let n = mgmt_save(&mut b).unwrap();
         let m = MgmtReq::parse(fb(&b[..n])).unwrap();
         assert_eq!((m.op, m.args), (MgmtOp::Save, fb(&[])));
         let n = mgmt_factory(&mut b).unwrap();
         let m = MgmtReq::parse(fb(&b[..n])).unwrap();
         assert_eq!((m.op, m.args), (MgmtOp::Factory, fb(&[])));
-        assert_eq!(mgmt_save(&mut []), Err(Error::NoRoom));
-        assert_eq!(mgmt_factory(&mut []), Err(Error::NoRoom));
+        exact_fit(1, mgmt_save);
+        exact_fit(1, mgmt_factory);
+    }
 
+    #[test]
+    fn mgmt_enum_round_trips() {
+        let mut b = [0u8; 24];
         let mut prefix = [0u8; wire::UID_LEN];
         prefix[0] = 0b0000_0101;
+        prefix[1] = 0xFF;
         let n = mgmt_enum(&mut b, 3, &prefix).unwrap();
         let m = MgmtReq::parse(fb(&b[..n])).unwrap();
+        assert_eq!(m.op, MgmtOp::Enum);
         let e = EnumReq::parse(m.args).unwrap();
         assert_eq!(e.prefix_len, 3);
+        // Only the bytes the prefix needs are sent.
         assert_eq!(e.prefix, fb(&prefix[..1]));
+        exact_fit(3, |d| mgmt_enum(d, 3, &prefix));
+        // An empty prefix and a whole UID.
+        assert_eq!(mgmt_enum(&mut b, 0, &prefix), Ok(2));
+        assert_eq!(mgmt_enum(&mut b, 128, &prefix), Ok(18));
+        let e = EnumReq::parse(MgmtReq::parse(fb(&b[..18])).unwrap().args).unwrap();
+        assert_eq!(e.prefix, fb(&prefix));
         assert_eq!(mgmt_enum(&mut b, 129, &prefix), Err(Error::BadArg));
+    }
 
-        let uid = [7u8; wire::UID_LEN];
+    #[test]
+    fn mgmt_assign_round_trips() {
+        let mut b = [0u8; 24];
+        let uid: [u8; wire::UID_LEN] = core::array::from_fn(|i| i as u8 + 1);
         let n = mgmt_assign(&mut b, &uid, Id::new(9)).unwrap();
-        let a = AssignReq::parse(MgmtReq::parse(fb(&b[..n])).unwrap().args).unwrap();
+        let m = MgmtReq::parse(fb(&b[..n])).unwrap();
+        assert_eq!(m.op, MgmtOp::Assign);
+        let a = AssignReq::parse(m.args).unwrap();
         assert_eq!((a.uid, a.new_id), (fb(&uid), Id::new(9)));
+        exact_fit(18, |d| mgmt_assign(d, &uid, Id::new(9)));
+    }
 
+    #[test]
+    fn mgmt_cal_round_trips() {
+        let mut b = [0u8; 8];
         let n = mgmt_cal(&mut b, 400, 8).unwrap();
-        let c = CalReq::parse(MgmtReq::parse(fb(&b[..n])).unwrap().args).unwrap();
+        let m = MgmtReq::parse(fb(&b[..n])).unwrap();
+        assert_eq!(m.op, MgmtOp::Cal);
+        let c = CalReq::parse(m.args).unwrap();
         assert_eq!((c.gap_us, c.gaps), (400, 8));
+        exact_fit(4, |d| mgmt_cal(d, 400, 8));
         assert_eq!(mgmt_cal(&mut b, 0, 8), Err(Error::BadArg));
         assert_eq!(mgmt_cal(&mut b, 400, 0), Err(Error::BadArg));
+    }
 
+    #[test]
+    fn mgmt_reboot_round_trips() {
+        let mut b = [0u8; 8];
         for r in [RebootReq::App, RebootReq::Bootloader(Rate::Fast)] {
             let n = mgmt_reboot(&mut b, r).unwrap();
             let m = MgmtReq::parse(fb(&b[..n])).unwrap();
             assert_eq!(m.op, MgmtOp::Reboot);
             assert_eq!(RebootReq::parse(m.args), Some(r));
         }
-        for r in [RebootReq::App, RebootReq::Bootloader(0xA5u8)] {
-            let n = mgmt_reboot(&mut b, r).unwrap();
-            let m = MgmtReq::parse(fb(&b[..n])).unwrap();
-            assert_eq!(RebootReq::parse(m.args), Some(r));
-        }
+        exact_fit(2, |d| mgmt_reboot(d, RebootReq::<Rate>::App));
+        exact_fit(3, |d| mgmt_reboot(d, RebootReq::Bootloader(Rate::Slow)));
     }
 
     #[test]
-    fn reboot_args_name_the_mode_and_the_bootloader_rate() {
-        assert_eq!(RebootReq::<Rate>::parse(fb(&[0])), Some(RebootReq::App));
-        assert_eq!(
-            RebootReq::parse(fb(&[1, 2])),
-            Some(RebootReq::Bootloader(Rate::Fast))
-        );
-        for bad in [&[][..], &[1], &[1, 3], &[0, 0], &[2, 0], &[1, 2, 0]] {
-            assert_eq!(RebootReq::<Rate>::parse(fb(bad)), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn reboot_with_plain_u8_takes_any_index() {
+    fn mgmt_reboot_with_plain_u8_writes_any_index() {
         let mut b = [0u8; 4];
         assert_eq!(mgmt_reboot(&mut b, RebootReq::Bootloader(0xFFu8)), Ok(3));
         assert_eq!(b[..3], [MgmtOp::Reboot as u8, 1, 0xFF]);
         assert_eq!(mgmt_reboot(&mut b, RebootReq::<u8>::App), Ok(2));
         assert_eq!(b[..2], [MgmtOp::Reboot as u8, 0]);
-        assert_eq!(
-            RebootReq::<u8>::parse(fb(&[1, 0xFF])),
-            Some(RebootReq::Bootloader(0xFF))
-        );
-        assert_eq!(RebootReq::<u8>::parse(fb(&[0])), Some(RebootReq::App));
-        for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
-            assert_eq!(RebootReq::<u8>::parse(fb(bad)), None, "{bad:?}");
-        }
-        assert_eq!(
-            mgmt_reboot(&mut b[..2], RebootReq::Bootloader(1u8)),
-            Err(Error::NoRoom)
-        );
     }
 
     #[test]
-    fn builders_hold_the_payload_ceiling() {
-        // 250 ids would build a 254 B payload - past the payload ceiling even
-        // in a roomier buffer.
-        let mut b = [0u8; 300];
-        let ids = [Id::new(1); 250];
-        assert_eq!(gread_uniform(&mut b, 0, 2, &ids), Err(Error::NoRoom));
-        // One shy of the full unicast space fits: 4 + 248 = 252.
-        assert_eq!(gread_uniform(&mut b, 0, 2, &ids[..248]), Ok(252));
+    fn error_messages_differ() {
+        extern crate std;
+        use std::string::ToString;
+        let all = [Error::NoRoom, Error::WrongLen, Error::Empty, Error::BadArg];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a.to_string(), b.to_string());
+            }
+        }
     }
 }

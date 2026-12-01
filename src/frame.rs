@@ -332,31 +332,64 @@ mod tests {
 
     #[test]
     fn header_payload_len() {
-        // Odd-payload WRITE vector: LEN 6 -> p = 3 (no pad).
+        // The WRITE vector with 3 payload bytes: LEN 6.
         let h = Header::from_bytes(&[0x00, 0x02, 0x06, 0x30]);
         assert_eq!(h.payload_len(), 3);
         assert_eq!(h.frame_end(), 9);
+        // The largest frame.
+        let h = Header::from_bytes(&[0x00, 0x02, 0xFF, 0x30]);
+        assert_eq!(h.payload_len(), wire::MAX_PAYLOAD);
+        assert_eq!(h.covered_len(), 256);
+        assert_eq!(h.frame_end(), wire::MAX_FRAME);
+    }
+
+    fn hdr(id: u8, len: u8, inst: u8) -> Header {
+        *Header::from_bytes(&[0x00, id, len, inst])
     }
 
     #[test]
-    fn validate_rejects() {
-        assert_eq!(
-            Header::from_bytes(&[0x00, 0x01, 0x02, 0x10]).validate(),
-            Err(FrameError::ShortLen)
-        );
-        // Even LEN is legal (any LEN >= 3).
-        assert_eq!(
-            Header::from_bytes(&[0x00, 0x01, 0x04, 0x10]).validate(),
-            Ok(())
-        );
-        assert_eq!(
-            Header::from_bytes(&[0x00, 0x00, 0x03, 0x10]).validate(),
-            Err(FrameError::BadId)
-        );
-        assert_eq!(
-            Header::from_bytes(&[0x00, 0x01, 0x03, 0x00]).validate(),
-            Err(FrameError::BadOpcode)
-        );
+    fn validate_rejects_a_short_len() {
+        for len in 0..3 {
+            let h = hdr(0x01, len, 0x10);
+            assert_eq!(h.validate(), Err(FrameError::ShortLen), "{len}");
+        }
+        for len in 3..=u8::MAX {
+            let h = hdr(0x01, len, 0x10);
+            assert_eq!(h.validate(), Ok(()), "{len}");
+        }
+    }
+
+    #[test]
+    fn validate_rejects_every_id_that_is_not_an_address() {
+        for id in 0..=u8::MAX {
+            let h = hdr(id, 0x03, 0x10);
+            let want = match id {
+                0x01..=0xF9 | 0xFE => Ok(()),
+                _ => Err(FrameError::BadId),
+            };
+            assert_eq!(h.validate(), want, "{id:#04X}");
+        }
+    }
+
+    #[test]
+    fn validate_rejects_opcode_zero_and_passes_a_status() {
+        for flags in 0..=0x0F {
+            let h = hdr(0x01, 0x03, flags);
+            assert_eq!(h.validate(), Err(FrameError::BadOpcode), "{flags}");
+        }
+        // A status has no opcode, and `validate` does not look at its result
+        // code: a reserved one passes, and `Inst::result` returns `None`.
+        let h = hdr(0x01, 0x03, 0x80 | (31 << 2));
+        assert_eq!(h.validate(), Ok(()));
+        assert_eq!(h.inst.result(), None);
+    }
+
+    #[test]
+    fn validate_reports_the_len_before_the_id() {
+        let h = Header::from_bytes(&[0x00, 0x00, 0x02, 0x00]);
+        assert_eq!(h.validate(), Err(FrameError::ShortLen));
+        let h = Header::from_bytes(&[0x00, 0x00, 0x03, 0x00]);
+        assert_eq!(h.validate(), Err(FrameError::BadId));
     }
 
     fn fb(b: &[u8]) -> FrameBytes<'_> {
@@ -458,8 +491,12 @@ mod tests {
         // Split across the ring seam: the prefix spans head and tail.
         let e = EnumReq::parse(FrameBytes::new(&full[..5], &full[5..])).unwrap();
         assert_eq!(e.prefix, fb(&full[1..]));
-        // Rejects: over-long prefix_len, byte count not matching prefix_len.
+        // A prefix_len over 128 bits, with the 17 bytes it would need.
+        let mut over = [0u8; 18];
+        over[0] = 129;
+        assert_eq!(EnumReq::parse(fb(&over)), None);
         assert_eq!(EnumReq::parse(fb(&[129])), None);
+        // A byte count that does not match prefix_len.
         assert_eq!(EnumReq::parse(fb(&[10, 0xAB])), None);
         assert_eq!(EnumReq::parse(fb(&[8, 0xAB, 0xCD])), None);
         assert_eq!(EnumReq::parse(fb(&[])), None);
@@ -532,6 +569,9 @@ mod tests {
         );
         assert_eq!(AssignReq::parse(fb(&args[..16])), None);
         assert_eq!(AssignReq::parse(fb(&[])), None);
+        let mut long = [0u8; 18];
+        long[..17].copy_from_slice(&args);
+        assert_eq!(AssignReq::parse(fb(&long)), None);
     }
 
     #[test]
@@ -546,5 +586,51 @@ mod tests {
         assert!(h.inst.is_status());
         assert_eq!(h.inst.opcode(), None);
         assert_eq!(h.validate(), Ok(()));
+    }
+
+    /// A device's own rate type with three indexes, so it refuses index 3.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Rate {
+        Slow,
+        Mid,
+        Fast,
+    }
+
+    impl TryFrom<u8> for Rate {
+        type Error = ();
+        fn try_from(b: u8) -> Result<Self, ()> {
+            match b {
+                0 => Ok(Rate::Slow),
+                1 => Ok(Rate::Mid),
+                2 => Ok(Rate::Fast),
+                _ => Err(()),
+            }
+        }
+    }
+
+    #[test]
+    fn reboot_args_name_the_mode_and_the_bootloader_rate() {
+        assert_eq!(RebootReq::<Rate>::parse(fb(&[0])), Some(RebootReq::App));
+        for (idx, rate) in [Rate::Slow, Rate::Mid, Rate::Fast].into_iter().enumerate() {
+            assert_eq!(
+                RebootReq::parse(fb(&[1, idx as u8])),
+                Some(RebootReq::Bootloader(rate))
+            );
+        }
+        for bad in [&[][..], &[1], &[1, 3], &[0, 0], &[2, 0], &[1, 2, 0]] {
+            assert_eq!(RebootReq::<Rate>::parse(fb(bad)), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn reboot_with_plain_u8_takes_any_index() {
+        assert_eq!(
+            RebootReq::<u8>::parse(fb(&[1, 0xFF])),
+            Some(RebootReq::Bootloader(0xFF))
+        );
+        assert_eq!(RebootReq::<u8>::parse(fb(&[0])), Some(RebootReq::App));
+        for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
+            assert_eq!(RebootReq::<u8>::parse(fb(bad)), None, "{bad:?}");
+        }
     }
 }
