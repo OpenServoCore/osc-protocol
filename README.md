@@ -72,7 +72,7 @@ The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the
 | [The frame](docs/frame.md) | The bytes of a frame, from the break to the CRC. |
 | [Building and parsing](docs/usage.md) | A status reply, a group write with its errors, and a CRC from a hardware unit. |
 | [Design choices](docs/design.md) | What the types refuse, and every rule the caller has to follow where the crate takes speed over a check. |
-| [The osc-native protocol spec](docs/osc-native-protocol.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
+| [The osc-native specification](docs/specification.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
 
 ## Status
 
