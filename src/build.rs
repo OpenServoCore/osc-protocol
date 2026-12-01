@@ -4,11 +4,10 @@
 //! [`FrameBuf::payload_mut`](crate::reply::FrameBuf::payload_mut)); the
 //! returned length feeds `finish`.
 //!
-//! The contract is parse-level validity, exactly: a built payload always
-//! round-trips through its parser, and anything the parser would reject
-//! (empty id list, zero CAL fields, ragged geometry, the payload ceiling)
-//! refuses to build. Semantic validity - id ranges, table addressing -
-//! stays the responder's verdict, reachable on the wire by construction.
+//! A built payload parses back through its parser, and a builder refuses
+//! what the parser would reject (an empty ID list, a zero CAL field, data of
+//! the wrong length) and a payload over [`wire::MAX_PAYLOAD`] bytes. The
+//! builders do not check ID ranges or table addresses. The servo does.
 
 use crate::frame::Reboot;
 use crate::group::{GreadProfileTarget, GreadTarget};
@@ -188,14 +187,26 @@ impl<'a> GwritePerTarget<'a> {
     }
 }
 
-/// Bare MGMT payload: `sub-op(1)`, no args (SAVE / FACTORY).
+/// A MGMT payload of the sub-op byte alone.
 #[inline]
-pub fn mgmt(dst: &mut [u8], op: MgmtOp) -> Option<usize> {
+fn mgmt_bare(dst: &mut [u8], op: MgmtOp) -> Option<usize> {
     if cap(dst) < 1 {
         return None;
     }
     dst[0] = op as u8;
     Some(1)
+}
+
+/// MGMT SAVE: `sub-op(1)`, no args.
+#[inline]
+pub fn mgmt_save(dst: &mut [u8]) -> Option<usize> {
+    mgmt_bare(dst, MgmtOp::Save)
+}
+
+/// MGMT FACTORY: `sub-op(1)`, no args.
+#[inline]
+pub fn mgmt_factory(dst: &mut [u8]) -> Option<usize> {
+    mgmt_bare(dst, MgmtOp::Factory)
 }
 
 /// MGMT ENUM: `sub-op(1) prefix_len(1)` in bits (0..=128), then the
@@ -419,8 +430,14 @@ mod tests {
     fn mgmt_forms_round_trip() {
         let mut b = [0u8; 24];
 
-        let n = mgmt(&mut b, MgmtOp::Save).unwrap();
-        assert_eq!(MgmtReq::parse(fb(&b[..n])).unwrap().op, MgmtOp::Save);
+        let n = mgmt_save(&mut b).unwrap();
+        let m = MgmtReq::parse(fb(&b[..n])).unwrap();
+        assert_eq!((m.op, m.args), (MgmtOp::Save, fb(&[])));
+        let n = mgmt_factory(&mut b).unwrap();
+        let m = MgmtReq::parse(fb(&b[..n])).unwrap();
+        assert_eq!((m.op, m.args), (MgmtOp::Factory, fb(&[])));
+        assert_eq!(mgmt_save(&mut []), None);
+        assert_eq!(mgmt_factory(&mut []), None);
 
         let mut prefix = [0u8; wire::UID_LEN];
         prefix[0] = 0b0000_0101;
