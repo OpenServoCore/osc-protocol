@@ -147,8 +147,8 @@
 //! `frame::Reboot` takes the device's own rate type, so `Reboot::parse`
 //! returns `None` for a rate index the device does not have. Every
 //! payload parser returns `None` for a payload of the wrong shape, and the
-//! builders return `None` when the payload does not fit the buffer or the
-//! 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
+//! builders return a `build::Error` when the payload does not fit the buffer
+//! or the 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
 //!
 //! Where a rule cannot be put in the types, the crate takes speed and
 //! flexibility over a runtime check. These are the rules the caller has to

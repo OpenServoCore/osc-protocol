@@ -55,7 +55,7 @@ The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud
 
 Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so any of it can be called from an interrupt handler.
 
-Where the types can hold a rule, they do. `Opcode`, `ResultCode` and `MgmtOp` are enums, so they cannot hold a value the protocol does not define, and their `from_*` functions return `None` for any other byte. `frame::Reboot` takes the device's own rate type, so `Reboot::parse` returns `None` for a rate index the device does not have. Every payload parser returns `None` for a payload of the wrong shape, and the builders return `None` when the payload does not fit the buffer or the 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
+Where the types can hold a rule, they do. `Opcode`, `ResultCode` and `MgmtOp` are enums, so they cannot hold a value the protocol does not define, and their `from_*` functions return `None` for any other byte. `frame::Reboot` takes the device's own rate type, so `Reboot::parse` returns `None` for a rate index the device does not have. Every payload parser returns `None` for a payload of the wrong shape, and the builders return a `build::Error` when the payload does not fit the buffer or the 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
 
 Where a rule cannot be put in the types, the crate takes speed and flexibility over a runtime check. Then there is a rule the caller has to follow. These are the main ones:
 
