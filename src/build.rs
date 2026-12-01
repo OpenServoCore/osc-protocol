@@ -1,8 +1,8 @@
 //! Instruction payload builders, the encode side of the [`frame`](crate::frame)
 //! and [`group`](crate::group) parsers. A builder writes a payload into the
 //! caller's buffer, usually
-//! [`FrameBuf::payload_mut`](crate::reply::FrameBuf::payload_mut), and returns
-//! its length for [`FrameBuf::finish`](crate::reply::FrameBuf::finish).
+//! [`FrameBuf::payload_mut`](crate::buf::FrameBuf::payload_mut), and returns
+//! its length for [`FrameBuf::finish`](crate::buf::FrameBuf::finish).
 //!
 //! A built payload parses back through its parser, and a builder refuses
 //! what the parser would reject (an empty ID list, a zero CAL field, data of

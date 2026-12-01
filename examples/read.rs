@@ -2,8 +2,8 @@
 //!
 //! Run it with `cargo run --example read`.
 
+use osc_protocol::buf::FrameBuf;
 use osc_protocol::frame::{Header, ReadReq};
-use osc_protocol::reply::FrameBuf;
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};
 use osc_protocol::{FrameBytes, build, crc};
 

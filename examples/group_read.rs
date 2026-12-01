@@ -3,9 +3,9 @@
 //!
 //! Run it with `cargo run --example group_read`.
 
+use osc_protocol::buf::FrameBuf;
 use osc_protocol::frame::Header;
 use osc_protocol::group::{GreadPerTarget, GreadTarget, GreadUniform};
-use osc_protocol::reply::FrameBuf;
 use osc_protocol::wire::{Id, Inst, Opcode};
 use osc_protocol::{FrameBytes, build};
 
