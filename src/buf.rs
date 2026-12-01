@@ -34,7 +34,7 @@ impl<const N: usize> FrameBuf<N> {
     /// [`finish`](Self::finish).
     #[inline]
     pub fn start(&mut self, id: Id, inst: Inst) {
-        self.bytes[0] = wire::ALIGN_BYTE;
+        self.bytes[0] = wire::ANCHOR_BYTE;
         self.bytes[1] = id.as_byte();
         self.bytes[2] = 0;
         self.bytes[3] = inst.0;
