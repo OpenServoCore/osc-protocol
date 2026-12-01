@@ -171,8 +171,6 @@
 //!   correct is up to the caller.
 //! - A bad address or an ID out of range is rejected by the servo. The
 //!   builders do not reject it, because they only check the payload's shape.
-//! - The caller passes `uid_prefix_matches` the prefix that `EnumReq::parse`
-//!   returned, because a shorter prefix compares only the bytes it has.
 //! - The caller passes `StreamFrame::parse` the row length of the chunks the
 //!   burst was armed with (`Chunks::row_bytes`), because a TEL frame does not
 //!   carry it.
