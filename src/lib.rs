@@ -195,18 +195,14 @@
 //!   CRC peripheral leaves it off and calls
 //!   [`FrameBuf::set_crc`](reply::FrameBuf::set_crc) with its own result. The
 //!   functions in [`crc`] are there either way.
-//! - `fn-align` (nightly) aligns the hot group payload parsers to 4 bytes. It
-//!   is for chips where the time to fetch a function depends on where it
-//!   starts.
 //!
 //! No feature is on by default.
 //!
 //! # Toolchain
 //!
 //! The crate builds on stable Rust, from the version in `rust-version` in
-//! `Cargo.toml`. Only the `fn-align` feature needs a nightly compiler.
+//! `Cargo.toml`.
 #![no_std]
-#![cfg_attr(feature = "fn-align", feature(fn_align))]
 
 pub mod build;
 pub mod bytes;

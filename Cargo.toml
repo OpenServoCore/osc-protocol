@@ -18,9 +18,6 @@ default      = []
 # Reference implementation of osc-CRC-16. Off by default so chips
 # bring their own (V006: SPI engine + DMA); hosts and tests turn it on.
 software-crc = []
-# Nightly: pin the hot group payload parsers to 4-byte function alignment, for
-# targets where a function's fetch timing depends on where it starts.
-fn-align     = []
 
 [package.metadata.docs.rs]
 features = ["software-crc"]

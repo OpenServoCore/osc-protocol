@@ -56,7 +56,6 @@ pub struct GreadUniform<'a> {
 
 impl<'a> GreadUniform<'a> {
     /// `None` when the head is short or no ID is listed.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let addr = payload.u16_le_at(0)?;
         let count = payload.u16_le_at(2)?;
@@ -73,7 +72,6 @@ impl<'a> GreadUniform<'a> {
     }
 
     /// `id`'s 0-based place in the list, its turn in the status chain.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn slot_of(&self, id: Id) -> Option<u8> {
         self.ids
             .bytes()
@@ -104,7 +102,6 @@ impl<'a> GreadPerTarget<'a> {
 
     /// The first entry for `id` and its 0-based place, its turn in the
     /// status chain.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<(u8, GreadTarget)> {
         self.iter()
             .enumerate()
@@ -149,7 +146,6 @@ pub struct GreadProfileUniform<'a> {
 
 impl<'a> GreadProfileUniform<'a> {
     /// `None` when the slot byte is missing or no ID is listed.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let slot = payload.u8_at(0)?;
         let ids = payload.sub(1, payload.len().checked_sub(1)?)?;
@@ -195,7 +191,6 @@ impl<'a> GreadProfilePerTarget<'a> {
 
     /// The first entry for `id` and its 0-based place, its turn in the
     /// status chain.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<(u8, GreadProfileTarget)> {
         self.iter()
             .enumerate()
@@ -240,7 +235,6 @@ pub struct GwriteUniform<'a> {
 
 impl<'a> GwriteUniform<'a> {
     /// `None` for a short head, a zero `count`, no entry, or a ragged tail.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         let addr = payload.u16_le_at(0)?;
         let count = payload.u8_at(2)?;
@@ -277,7 +271,6 @@ impl<'a> GwriteUniform<'a> {
     }
 
     /// The data of the first entry for `id`.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<FrameBytes<'a>> {
         self.iter().find(|(i, _)| *i == id).map(|(_, d)| d)
     }
@@ -313,7 +306,6 @@ pub struct GwritePerTarget<'a> {
 
 impl<'a> GwritePerTarget<'a> {
     /// `None` for an empty payload or an entry that runs past the end.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
         if payload.is_empty() {
             return None;
@@ -333,7 +325,6 @@ impl<'a> GwritePerTarget<'a> {
     }
 
     /// The first entry for `id`.
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn find(&self, id: Id) -> Option<GwriteTarget<'a>> {
         self.iter().find(|t| t.id == id)
     }

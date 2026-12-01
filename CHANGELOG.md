@@ -12,5 +12,5 @@ The first release.
 - `bytes`: `FrameBytes`, a frame's bytes as up to two slices.
 - `crc`: osc-CRC-16 (CRC-16/ARC) and `bitrev16`.
 - `tel`: the TEL frame parser, the stream head encoder and the chunk list a burst is armed with.
-- Features `software-crc` and `fn-align` (nightly).
+- Feature `software-crc`.
 - The protocol spec, in the `docs` folder.
