@@ -165,9 +165,6 @@
 //!   set on a READ.
 //! - An `Id` from an untrusted byte must be made with `Id::try_unicast` or
 //!   checked with `Id::is_valid`, because `Id::new` takes any byte.
-//! - The caller gives `Inst::instruction` only the `Inst::FLAG_*` constants,
-//!   because it keeps all four low bits of `flags`, the reserved bit 1
-//!   included.
 //! - The caller keeps the payload length it passes to `FrameBuf::finish` at
 //!   most `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with
 //!   `debug_assert`, and `wire::len_for` has the same limit.
