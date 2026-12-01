@@ -41,7 +41,7 @@
 //!   CRC.
 //!
 //! A payload is at most 252 bytes ([`wire::MAX_PAYLOAD`]), so a frame takes at
-//! most 258 bytes counting the break byte. A send buffer ([`reply::FrameBuf`])
+//! most 258 bytes counting the break byte. A send buffer ([`buf::FrameBuf`])
 //! has the same layout. Its `0x00` at offset 0 stands for the break, and the
 //! UART sends the frame from offset 1 after it sends the break.
 //!
@@ -53,7 +53,7 @@
 //! | [`frame`] | the received header and the payloads of READ, WRITE and MGMT |
 //! | [`group`] | the payloads of GREAD and GWRITE, in the uniform and the per-target form |
 //! | [`build`] | payload builders for every instruction, the encode side of `frame` and `group` |
-//! | [`reply`] | [`FrameBuf`](reply::FrameBuf), the buffer a host or a servo builds a frame in |
+//! | [`buf`] | [`FrameBuf`](buf::FrameBuf), the buffer a host or a servo builds a frame in |
 //! | [`bytes`] | [`FrameBytes`], a frame's bytes as up to two slices |
 //! | [`crc`] | osc-CRC-16 |
 //! | [`tel`] | TEL stream frames, the rows a servo streams on its own |
@@ -70,7 +70,7 @@
 //!
 //! ```
 //! use osc_protocol::frame::{Header, ReadReq};
-//! use osc_protocol::reply::FrameBuf;
+//! use osc_protocol::buf::FrameBuf;
 //! use osc_protocol::wire::{Id, Inst, Opcode};
 //! use osc_protocol::{FrameBytes, build, crc};
 //!
@@ -102,7 +102,7 @@
 //!
 //! ```
 //! use osc_protocol::frame::Header;
-//! use osc_protocol::reply::FrameBuf;
+//! use osc_protocol::buf::FrameBuf;
 //! use osc_protocol::wire::{Id, Inst, ResultCode};
 //!
 //! let mut buf = FrameBuf::<16>::new();
@@ -187,12 +187,12 @@
 //! `Cargo.toml`.
 #![no_std]
 
+pub mod buf;
 pub mod build;
 pub mod bytes;
 pub mod crc;
 pub mod frame;
 pub mod group;
-pub mod reply;
 pub mod tel;
 pub mod wire;
 

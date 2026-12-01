@@ -23,7 +23,7 @@ A host builds a READ of 8 bytes at address `0x0200` from servo 3, and the servo 
 
 ```rust
 use osc_protocol::frame::{Header, ReadReq};
-use osc_protocol::reply::FrameBuf;
+use osc_protocol::buf::FrameBuf;
 use osc_protocol::wire::{Id, Inst, Opcode};
 use osc_protocol::{FrameBytes, build, crc};
 
