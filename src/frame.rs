@@ -8,6 +8,7 @@ use crate::wire::{self, Id, Inst, MgmtOp};
 /// Why a header cannot be dispatched. Frame-level rejects: the
 /// frame is dropped, no reply.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FrameError {
     /// `LEN` is below 3, too short for `INST` and the CRC.
     ShortLen,
