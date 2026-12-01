@@ -1,19 +1,14 @@
-//! Reference osc-CRC-16. Servos use the
-//! SPI CRC engine for frame spans; this software flavor covers the odd-byte
-//! tail fold and the ENUM slot key. Written bitwise; LLVM
-//! lowers the bit loop to a 512 B byte table at O3. The span routine stays out
-//! of line so the table walk exists once; only the one-byte fold inlines.
+//! osc-CRC-16, the frame checksum, in software.
 //!
-//! Flavor: **CRC-16/ARC** - poly `0x8005` reflected (`0xA001`), init `0x0000`,
-//! reflected input and output, no output XOR. Check: `crc("123456789") =
-//! 0xBB3D`. Byte-wise and prefix-free; a leading `0x00` is a no-op (init = 0),
-//! which is what lets hardware receivers feed the anchor-inclusive ring span
-//! in place.
+//! It is CRC-16/ARC: polynomial `0x8005` reflected (`0xA001`), initial value
+//! `0x0000`, reflected input and output, no output XOR. The check value is
+//! `checksum(b"123456789") == 0xBB3D`. A leading `0x00` does not change the
+//! value, so a span counted from the anchor byte gives the same CRC as the span
+//! from `ID`.
 
 const POLY_REFLECTED: u16 = 0xA001;
 
-/// Fold one byte into a running CRC. The servo's hot-path tail folds use
-/// this so they stay inline.
+/// Folds one byte into a running CRC.
 #[inline]
 pub fn update_byte(mut crc: u16, byte: u8) -> u16 {
     crc ^= byte as u16;
@@ -27,16 +22,16 @@ pub fn update_byte(mut crc: u16, byte: u8) -> u16 {
     crc
 }
 
-/// osc-CRC-16 over `covered` (the frame bytes from `ID` through the last payload byte; an anchor-inclusive
-/// span with its leading `0x00` yields the same value).
+/// Returns the osc-CRC-16 of `covered`, the frame bytes from `ID` through
+/// the last payload byte. The span may also start at the anchor byte.
 #[inline]
 pub fn checksum(covered: &[u8]) -> u16 {
     update(0, covered)
 }
 
-/// Accumulate `chunk` into a running CRC - byte-wise, so chunks may split
-/// anywhere (mirrors the hardware engine spanning DMA arms).
-/// `checksum(x) == update(0, x)`.
+/// Folds `chunk` into a running CRC. The CRC works byte by byte, so the
+/// bytes of a frame can be fed in any number of chunks. `checksum(x)` is
+/// `update(0, x)`.
 #[inline(never)]
 pub fn update(mut crc: u16, chunk: &[u8]) -> u16 {
     for &b in chunk {
@@ -45,10 +40,9 @@ pub fn update(mut crc: u16, chunk: &[u8]) -> u16 {
     crc
 }
 
-/// Reverse the bit order of a 16-bit value. The V006 SPI CRC unit's register
-/// holds the bit-reversed checksum in LSB-first mode: chip
-/// providers apply this once per frame. Three parallel in-byte swap stages,
-/// then the byte swap - no table, no multiply.
+/// Reverses the bit order of a 16-bit value. A CRC unit that shifts
+/// LSB-first holds the checksum bit-reversed, and this turns it into the
+/// value the frame carries.
 #[inline]
 pub fn bitrev16(v: u16) -> u16 {
     let mut x = v as u32;
@@ -108,8 +102,9 @@ mod tests {
     }
 
     #[test]
-    fn bitrev16_matches_silicon_fingerprint() {
-        // V006 SPI CRC unit, LSB-first: TCRCR("12345678") = 0xB93C = bitrev16(ARC 0x3C9D).
+    fn bitrev16_matches_an_lsb_first_unit() {
+        // An LSB-first CRC unit holds 0xB93C after "12345678", the
+        // bit-reversed CRC 0x3C9D.
         assert_eq!(checksum(b"12345678"), 0x3C9D);
         assert_eq!(bitrev16(0x3C9D), 0xB93C);
         assert_eq!(bitrev16(bitrev16(0x1234)), 0x1234);

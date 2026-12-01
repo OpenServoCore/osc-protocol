@@ -1,13 +1,12 @@
-//! Group instruction payload views.
+//! Views of the GREAD and GWRITE payloads.
 //!
-//! GREAD and GWRITE each come in a uniform and a PER_TARGET form. Frames
-//! arrive whole and CRC-verified, so `parse` performs all structural
-//! validation up front (payloads cap at 252 B, so even the
-//! variable-stride walk is trivially cheap); the iterators then run over
-//! known-well-formed bytes and stay branch-light. A servo's reply slot is its
-//! 0-based position in the listed order - `slot_of` / `find` report it.
+//! Each instruction comes in a uniform and a PER_TARGET form. `parse` checks the
+//! shape of the whole payload once, and the iterators then walk it. A servo
+//! answers a GREAD in its turn. Its turn is its 0-based place in the list, which
+//! `slot_of` and `find` return.
 //!
-//! Duplicate IDs are legal on the wire; first match wins in `find`/`slot_of`.
+//! An ID may be listed more than once. `find` and `slot_of` return its first
+//! entry.
 
 use crate::bytes::FrameBytes;
 use crate::wire::Id;
@@ -43,8 +42,8 @@ pub struct GreadProfileTarget {
     pub slot: u8,
 }
 
-/// Uniform GREAD: `addr(2) count(2) id-list(1 each)` - one span, many servos,
-/// replies chain in list order.
+/// Uniform GREAD: `addr(2) count(2) id-list(1 each)`. Every listed servo
+/// reads the same span, and the replies follow in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadUniform<'a> {
     /// First table address.
@@ -80,7 +79,7 @@ impl<'a> GreadUniform<'a> {
     }
 }
 
-/// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x` - fixed 5-byte entries.
+/// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x`, entries of 5 bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadPerTarget<'a> {
     entries: FrameBytes<'a>,
@@ -135,8 +134,8 @@ impl Iterator for GreadPerTargetIter<'_> {
     }
 }
 
-/// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)` - one profile slot, many
-/// servos, replies chain in list order.
+/// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)`. Every listed servo
+/// reads the same profile slot, and the replies follow in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfileUniform<'a> {
     /// The profile slot every servo reads.
@@ -169,7 +168,7 @@ impl<'a> GreadProfileUniform<'a> {
     }
 }
 
-/// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x` - fixed 2-byte entries.
+/// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x`, entries of 2 bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GreadProfilePerTarget<'a> {
     entries: FrameBytes<'a>,
@@ -222,8 +221,8 @@ impl Iterator for GreadProfilePerTargetIter<'_> {
     }
 }
 
-/// Uniform GWRITE: `addr(2) count(1) [id(1) data(count)]x` - fixed-stride
-/// entries after the 3-byte head.
+/// Uniform GWRITE: `addr(2) count(1) [id(1) data(count)]x`. Every entry has
+/// `count` data bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwriteUniform<'a> {
     /// First table address.
@@ -243,8 +242,9 @@ impl<'a> GwriteUniform<'a> {
         }
         let entries = payload.sub(3, payload.len().checked_sub(3)?)?;
         let stride = 1 + count as usize;
-        // Reject a ragged tail without a divide (rv32ec +zmmul has no hardware
-        // remainder): walk in stride steps. Bounded - payloads cap at 252 B.
+        // A ragged tail is found by walking in stride steps, because a small
+        // chip may have no divide instruction. A payload is at most 252
+        // bytes, so the walk is short.
         let mut rem = entries.len();
         if rem == 0 {
             return None;
@@ -297,8 +297,8 @@ impl<'a> Iterator for GwriteUniformIter<'a> {
     }
 }
 
-/// PER_TARGET GWRITE: `[id(1) addr(2) count(1) data(count)]x` - variable
-/// stride, each entry's `count` sizes its own data.
+/// PER_TARGET GWRITE: `[id(1) addr(2) count(1) data(count)]x`. Each entry
+/// has its own address and its own `count`, which may be 0.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GwritePerTarget<'a> {
     entries: FrameBytes<'a>,
