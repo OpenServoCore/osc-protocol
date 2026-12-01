@@ -313,9 +313,17 @@ pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 
 /// The shortest low a servo takes as a rescue pulse, in microseconds. A
 /// servo never switches to the rescue rate on a shorter low, and it always
-/// switches on an unbroken low of 800 us or more. A host sends at least
-/// 1 ms.
+/// switches on an unbroken low of [`RESCUE_PULSE_ALWAYS_US`] or more. A
+/// host sends at least [`RESCUE_PULSE_HOST_US`].
 pub const RESCUE_PULSE_MIN_US: u32 = 250;
+
+/// The unbroken low, in microseconds, on which every servo switches to the
+/// rescue rate. Between [`RESCUE_PULSE_MIN_US`] and this a servo may switch
+/// or not.
+pub const RESCUE_PULSE_ALWAYS_US: u32 = 800;
+
+/// The shortest rescue pulse a host sends, in microseconds.
+pub const RESCUE_PULSE_HOST_US: u32 = 1_000;
 
 /// The rescue rate in baud. A rescue break switches a device to this rate
 /// from any configured rate.
@@ -374,6 +382,12 @@ mod tests {
 
     // PROFILE and HOLD are the same bit, read by the opcode.
     const _: () = assert!(Inst::FLAG_PROFILE == Inst::FLAG_HOLD);
+
+    // A host pulse is past the band in which a servo may switch or not.
+    const _: () = assert!(
+        RESCUE_PULSE_MIN_US < RESCUE_PULSE_ALWAYS_US
+            && RESCUE_PULSE_ALWAYS_US < RESCUE_PULSE_HOST_US
+    );
 
     #[test]
     fn id_classes_cover_every_byte() {
@@ -503,6 +517,14 @@ mod tests {
             assert!(s.is_status());
             assert_eq!(s.result(), None, "{bits}");
         }
+    }
+
+    /// The three lengths of sec 8.1.
+    #[test]
+    fn rescue_pulse_bounds() {
+        assert_eq!(RESCUE_PULSE_MIN_US, 250);
+        assert_eq!(RESCUE_PULSE_ALWAYS_US, 800);
+        assert_eq!(RESCUE_PULSE_HOST_US, 1_000);
     }
 
     #[test]
