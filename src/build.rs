@@ -280,12 +280,12 @@ pub fn mgmt_reboot<B: Into<u8>>(dst: &mut [u8], reboot: Reboot<B>) -> Result<usi
 }
 
 /// MGMT ASSIGN: `sub-op(1) uid(16) new_id(1)`. The servo checks `new_id`.
-pub fn mgmt_assign(dst: &mut [u8], uid: &[u8; wire::UID_LEN], new_id: u8) -> Result<usize, Error> {
+pub fn mgmt_assign(dst: &mut [u8], uid: &[u8; wire::UID_LEN], new_id: Id) -> Result<usize, Error> {
     let total = 2 + wire::UID_LEN;
     let p = room(dst, total)?;
     p[0] = MgmtOp::Assign as u8;
     p[1..1 + wire::UID_LEN].copy_from_slice(uid);
-    p[1 + wire::UID_LEN] = new_id;
+    p[1 + wire::UID_LEN] = new_id.as_byte();
     Ok(total)
 }
 
@@ -487,9 +487,9 @@ mod tests {
         assert_eq!(mgmt_enum(&mut b, 129, &prefix), Err(Error::BadArg));
 
         let uid = [7u8; wire::UID_LEN];
-        let n = mgmt_assign(&mut b, &uid, 9).unwrap();
+        let n = mgmt_assign(&mut b, &uid, Id::new(9)).unwrap();
         let a = AssignReq::parse(MgmtReq::parse(fb(&b[..n])).unwrap().args).unwrap();
-        assert_eq!((a.uid, a.new_id), (fb(&uid), 9));
+        assert_eq!((a.uid, a.new_id), (fb(&uid), Id::new(9)));
 
         let n = mgmt_cal(&mut b, 400, 8).unwrap();
         let c = CalReq::parse(MgmtReq::parse(fb(&b[..n])).unwrap().args).unwrap();
