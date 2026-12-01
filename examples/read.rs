@@ -23,6 +23,22 @@ fn check(frame: &[u8]) -> Option<(&Header, &[u8])> {
     Some((h, &frame[Header::SIZE..covered]))
 }
 
+/// The servo's answer to a READ: the bytes it asked for, or a status with
+/// an error code and no data.
+fn answer(own: Id, table: &[u8], req: ReadReq) -> Vec<u8> {
+    let mut reply = FrameBuf::<64>::new();
+    let room = reply.payload_mut().len();
+    let start = req.addr as usize;
+    let (result, data) = match table.get(start..start + req.count as usize) {
+        None => (ResultCode::Range, &[][..]),
+        Some(span) if span.len() > room => (ResultCode::Limit, &[][..]),
+        Some(span) => (ResultCode::Ok, span),
+    };
+    reply.start(own, Inst::status(result, false));
+    reply.payload_mut()[..data.len()].copy_from_slice(data);
+    reply.finish(data.len()).expect("fits").seal().to_vec()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
@@ -52,12 +68,7 @@ fn main() {
     assert!(h.id.addresses(own));
     assert_eq!(h.inst.opcode(), Some(Opcode::Read));
     let req = ReadReq::parse(FrameBytes::from(payload)).expect("a READ payload");
-    let span = &table[req.addr as usize..][..req.count as usize];
-
-    let mut reply = FrameBuf::<64>::new();
-    reply.start(own, Inst::status(ResultCode::Ok, false));
-    reply.payload_mut()[..span.len()].copy_from_slice(span);
-    let status = reply.finish(span.len()).expect("fits").seal().to_vec();
+    let status = answer(own, &table, req);
     println!("servo answers break + {}", hex(&status[1..]));
 
     // The host checks the status and takes the data.
@@ -65,8 +76,23 @@ fn main() {
     assert_eq!(h.id, Id::new(3));
     assert_eq!(h.inst.result(), Some(ResultCode::Ok));
     assert!(!h.inst.alert());
-    assert_eq!(data, span);
+    assert_eq!(data, &table[0x200..0x208]);
     println!("host reads    {} from 0x{:04X}", hex(data), req.addr);
+
+    // A READ that runs past the end of the table gets a status with the
+    // `Range` code and no data.
+    let past = ReadReq {
+        addr: 0x03FC,
+        count: 8,
+    };
+    let refused = answer(own, &table, past);
+    let (h, data) = check(&refused).expect("a good frame");
+    assert_eq!(h.inst.result(), Some(ResultCode::Range));
+    assert!(data.is_empty());
+    println!(
+        "a READ past the table is refused with {:?}",
+        ResultCode::Range
+    );
 
     // One flipped bit and the CRC no longer matches.
     let mut garbled = status.clone();
