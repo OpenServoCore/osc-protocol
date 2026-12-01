@@ -1,4 +1,4 @@
-# OSC-Native Protocol
+# OSC-Native Protocol Specification
 
 The normative specification of the osc-native servo-bus protocol:
 break-framed, 5 overhead bytes per frame, hardware-CRC-friendly, designed
