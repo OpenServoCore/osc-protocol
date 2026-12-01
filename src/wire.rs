@@ -194,20 +194,21 @@ impl Inst {
     pub const FLAG_HOLD: u8 = 1 << 0;
     /// Bit 0 on READ/GREAD: the payload names a profile slot.
     pub const FLAG_PROFILE: u8 = Self::FLAG_HOLD;
-    // Bit 1 is reserved (0) in both layouts - freed by the pad deletion,
-    // kept for future extensions.
+    // Bit 1 is reserved (0) in both layouts.
     /// Bit 2: send no status frame.
     pub const FLAG_NOREPLY: u8 = 1 << 2;
     /// Bit 3: a group instruction in the per-target form.
     pub const FLAG_PER_TARGET: u8 = 1 << 3;
 
+    const FLAG_MASK: u8 = Self::FLAG_HOLD | Self::FLAG_NOREPLY | Self::FLAG_PER_TARGET;
     const STATUS_BIT: u8 = 0x80;
     const ALERT_BIT: u8 = 1 << 0;
 
-    /// An instruction byte. Only the low four bits of `flags` are used.
+    /// An instruction byte. Only the `FLAG_*` bits of `flags` are kept, so
+    /// the reserved bit is always 0.
     #[inline]
     pub const fn instruction(op: Opcode, flags: u8) -> Self {
-        Self(((op as u8) << 4) | (flags & 0x0F))
+        Self(((op as u8) << 4) | (flags & Self::FLAG_MASK))
     }
 
     /// A status byte.
@@ -435,6 +436,16 @@ mod tests {
         assert!(i.noreply());
         assert!(!i.per_target());
         assert_eq!(i.result(), None);
+    }
+
+    #[test]
+    fn inst_instruction_keeps_only_the_defined_flags() {
+        let all = Inst::FLAG_HOLD | Inst::FLAG_NOREPLY | Inst::FLAG_PER_TARGET;
+        assert_eq!(Inst::instruction(Opcode::Write, 0xFF).0, 0x30 | all);
+        // Bit 1 is reserved and stays 0.
+        assert_eq!(Inst::instruction(Opcode::Write, 0x02).0, 0x30);
+        // A flag byte with bit 7 set does not make a status.
+        assert!(!Inst::instruction(Opcode::Write, 0x80).is_status());
     }
 
     #[test]
