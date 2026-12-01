@@ -147,13 +147,13 @@ pub fn gread_profile_per_target(
 /// Uniform GWRITE: `addr(2) count(1)` head, then [`push`](Self::push) per
 /// `[id(1) data(count)]` entry. Entry data length is pinned to `count`.
 #[derive(Debug)]
-pub struct GwriteUniform<'a> {
+pub struct GwriteUniformBuilder<'a> {
     dst: &'a mut [u8],
     len: usize,
     count: u8,
 }
 
-impl<'a> GwriteUniform<'a> {
+impl<'a> GwriteUniformBuilder<'a> {
     /// Writes the head into `dst`. `BadArg` when `count` is 0, `NoRoom` when
     /// `dst` has no room for the head.
     pub fn new(dst: &'a mut [u8], addr: u16, count: u8) -> Result<Self, Error> {
@@ -195,12 +195,12 @@ impl<'a> GwriteUniform<'a> {
 /// PER_TARGET GWRITE: [`push`](Self::push) per `[id(1) addr(2) count(1)
 /// data(count)]` entry, each entry's data sizing itself.
 #[derive(Debug)]
-pub struct GwritePerTarget<'a> {
+pub struct GwritePerTargetBuilder<'a> {
     dst: &'a mut [u8],
     len: usize,
 }
 
-impl<'a> GwritePerTarget<'a> {
+impl<'a> GwritePerTargetBuilder<'a> {
     /// An empty payload in `dst`.
     pub fn new(dst: &'a mut [u8]) -> Self {
         Self { dst, len: 0 }
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn gwrite_uniform_round_trips() {
         let mut b = [0u8; 32];
-        let mut w = GwriteUniform::new(&mut b, 0x0180, 4).unwrap();
+        let mut w = GwriteUniformBuilder::new(&mut b, 0x0180, 4).unwrap();
         w.push(Id::new(1), &[1, 2, 3, 4]).unwrap();
         w.push(Id::new(2), &[5, 6, 7, 8]).unwrap();
         let n = w.finish().unwrap();
@@ -440,8 +440,11 @@ mod tests {
         let mut b = [0u8; 32];
         // count 0 has no stride; wrong-length data breaks it; a bare head
         // would parse as ragged/empty.
-        assert_eq!(GwriteUniform::new(&mut b, 0, 0).err(), Some(Error::BadArg));
-        let mut w = GwriteUniform::new(&mut b, 0, 4).unwrap();
+        assert_eq!(
+            GwriteUniformBuilder::new(&mut b, 0, 0).err(),
+            Some(Error::BadArg)
+        );
+        let mut w = GwriteUniformBuilder::new(&mut b, 0, 4).unwrap();
         assert_eq!(w.push(Id::new(1), &[1, 2]), Err(Error::WrongLen));
         assert_eq!(w.finish(), Err(Error::Empty));
     }
@@ -449,13 +452,16 @@ mod tests {
     #[test]
     fn gwrite_per_target_round_trips() {
         let mut b = [0u8; 32];
-        let mut w = GwritePerTarget::new(&mut b);
+        let mut w = GwritePerTargetBuilder::new(&mut b);
         w.push(Id::new(3), 0x0000, &[0xAA, 0xBB]).unwrap();
         w.push(Id::new(4), 0x0100, &[1, 2, 3, 4]).unwrap();
         let n = w.finish().unwrap();
         let g = group::GwritePerTarget::parse(fb(&b[..n])).unwrap();
         assert_eq!(g.find(Id::new(4)).unwrap().data, fb(&[1, 2, 3, 4]));
-        assert_eq!(GwritePerTarget::new(&mut b).finish(), Err(Error::Empty));
+        assert_eq!(
+            GwritePerTargetBuilder::new(&mut b).finish(),
+            Err(Error::Empty)
+        );
     }
 
     #[test]
