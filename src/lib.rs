@@ -132,9 +132,10 @@
 //! place in its receive buffer, and the parsers borrow the bytes instead of
 //! copying them. A frame that wraps at the end of a ring buffer is read as two
 //! slices through `FrameBytes`, so it never has to be copied into one piece
-//! first. The parsers keep no state between frames, and nothing allocates. The
-//! CRC can come from a hardware CRC unit through `FrameBuf::set_crc`, and
-//! `crc::bitrev16` converts the result of a unit that works LSB-first.
+//! first. The parsers keep no state between frames, and nothing allocates.
+//! `FrameBuf::seal` computes the CRC in software. A chip with a CRC unit calls
+//! `FrameBuf::set_crc` with its own result, and `crc::bitrev16` converts the
+//! result of a unit that works LSB-first.
 //!
 //! Nothing in the crate takes a lock or waits. Every function runs to
 //! completion on the bytes it is given, so any of it can be called from an
@@ -187,16 +188,6 @@
 //!   because `Chunks::to_le_bytes` encodes any row.
 //! - The caller gives `encode_stream_head` a buffer of at least `STREAM_HDR`
 //!   bytes, because it leaves a shorter one untouched and reports nothing.
-//!
-//! # Features
-//!
-//! - `software-crc` adds `FrameBuf::seal`, which computes the CRC in
-//!   software and writes it into the frame. A chip with a
-//!   CRC peripheral leaves it off and calls
-//!   [`FrameBuf::set_crc`](reply::FrameBuf::set_crc) with its own result. The
-//!   functions in [`crc`] are there either way.
-//!
-//! No feature is on by default.
 //!
 //! # Toolchain
 //!
