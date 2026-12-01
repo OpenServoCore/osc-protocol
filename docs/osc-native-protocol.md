@@ -302,11 +302,21 @@ nothing until the next real break.
 | 0x3 | WRITE   | addr(2), data(n)                                                     | status: empty (ack)                   |
 | 0x4 | COMMIT  | - (usually broadcast)                                                | broadcast: none; unicast: empty status |
 | 0x5 | GREAD   | addr(2), count(2), id-list - or PER_TARGET: [id, addr(2), count(2)]× | status chain (sec 5)                     |
-| 0x6 | GWRITE  | addr(2), count(1), [id, data(count)]× - or PER_TARGET variant        | none (NOREPLY implied)                |
+| 0x6 | GWRITE  | addr(2), count(1), [id, data(count)]× - or PER_TARGET: [id, addr(2), count(1), data(count)]× | none (NOREPLY implied)                |
 | 0x7 | MGMT    | sub-op byte + args (sec 8)                                              | per sub-op                            |
 
 Notes:
 
+- Every integer in a payload is little-endian.
+- A GREAD or GWRITE names its servos in the payload. A servo looks for
+  its own ID there and does not look at the frame's `ID`. A host sends the
+  frame to broadcast.
+- A group payload lists at least one servo, and its entries are whole. A
+  uniform GWRITE has a `count` of at least 1. A PER_TARGET GWRITE entry
+  may have a `count` of 0, like a WRITE with no data. A servo that cannot
+  parse a group payload cannot know whether it is listed, so it stays
+  silent.
+- An ID may be listed more than once. The servo takes its first entry.
 - READ/WRITE collapse DXL's five read variants and three write variants:
   a single-target read is a one-slot GREAD; WRITE+HOLD is RegWrite; COMMIT
   is Action; GWRITE is SyncWrite; GWRITE+HOLD+COMMIT is the atomic fleet
@@ -407,14 +417,30 @@ code shares the byte (bits [6:2], 32 values). Errors split by layer:
    (requested reply exceeds the frame ceiling, sec 4.1), `predecessor-silent`
    (sec 5),
    `hardware`. One more code is not an error at all: `stream` marks the
-   unsolicited TEL burst frames of sec 4.4. Exact numeric assignments
-   live in `osc-protocol::wire::ResultCode`.
+   unsolicited TEL burst frames of sec 4.4. The numbers are in the table
+   below.
 3. **Device-level** (alarms: overtemperature, overcurrent, encoder fault):
    orthogonal to any one instruction's result, so it takes no result-code
    space - status bit 0 (**ALERT**) is set on *every* status frame while
    the alarm register is nonzero, prompting the host to read it. The same
    alert-bit semantics as DXL, because they're right. Which alarms exist
    is per model.
+
+The result codes, in status bits [6:2]:
+
+| code     | name                 |
+| -------- | -------------------- |
+| 0        | `OK`                 |
+| 1        | `instruction`        |
+| 2        | `range`              |
+| 3        | `access`             |
+| 4        | `validation`         |
+| 5        | `busy`               |
+| 6        | `limit`              |
+| 7        | `predecessor-silent` |
+| 8        | `hardware`           |
+| 9        | `stream`             |
+| 10 to 31 | reserved             |
 
 ### 4.4 Telemetry stream (TEL bursts)
 
@@ -599,6 +625,20 @@ ALERT bit on that servo's status (sec 4.3).
   5 ms, sized at its moving kernel load).
 
 ## 8. Management plane (MGMT sub-ops)
+
+The first payload byte of a MGMT frame is the sub-op, and its args follow:
+
+| byte         | sub-op  | args                                   | section |
+| ------------ | ------- | -------------------------------------- | ------- |
+| 0x01         | ENUM    | prefix_len(1), prefix(0 to 16)         | 8.2     |
+| 0x02         | ASSIGN  | uid(16), new_id(1)                     | 8.2     |
+| 0x03         | SAVE    | none                                   | 8.4     |
+| 0x04         | REBOOT  | mode(1), and baud(1) when mode is 1    | 8.5     |
+| 0x05         | FACTORY | none                                   | 8.5     |
+| 0x06         | CAL     | gap_us(2), gaps(1)                     | 8.3     |
+| 0x00, 0x07.. | -       | reserved                               |         |
+
+The rescue break of sec 8.1 is a line signal and not a sub-op.
 
 ### 8.1 Rescue break
 
