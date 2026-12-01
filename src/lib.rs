@@ -178,8 +178,6 @@
 //!   carry it.
 //! - The caller checks a row against the device's limits before sending it,
 //!   because `Chunks::to_le_bytes` encodes any row.
-//! - The caller gives `encode_stream_head` a buffer of at least `STREAM_HDR`
-//!   bytes, because it leaves a shorter one untouched and reports nothing.
 //!
 //! # Toolchain
 //!

@@ -3,7 +3,16 @@
 //! tick. The device sets its own limits on a row and the rates a burst
 //! streams at, so this module does not check them.
 
-use crate::wire;
+use crate::bytes::FrameBytes;
+use crate::wire::{Inst, ResultCode};
+
+/// Bytes in the head of a TEL frame payload: `seq(1) flags(1) tick(2)`.
+/// The rows follow it.
+pub const STREAM_HEAD_LEN: usize = 4;
+
+/// Bit 0 of the flags byte in the head: the last frame of the burst. The
+/// other bits are reserved and 0.
+pub const STREAM_FLAG_LAST: u8 = 1 << 0;
 
 /// Chunks a row copies.
 pub const CHUNKS_MAX: usize = 2;
@@ -101,8 +110,8 @@ pub struct StreamFrame<'a> {
 impl<'a> StreamFrame<'a> {
     /// None when `payload` cannot be a frame of `row_bytes` rows: shorter
     /// than the head, no row, or a ragged row remainder.
-    pub fn parse(row_bytes: usize, payload: &'a [u8]) -> Option<Self> {
-        let (head, rows) = payload.split_first_chunk::<{ wire::STREAM_HDR }>()?;
+    pub fn parse(payload: &'a [u8], row_bytes: usize) -> Option<Self> {
+        let (head, rows) = payload.split_first_chunk::<STREAM_HEAD_LEN>()?;
         let n = rows.len().checked_div(row_bytes)?;
         if n == 0 || n * row_bytes != rows.len() {
             return None;
@@ -110,7 +119,7 @@ impl<'a> StreamFrame<'a> {
         let [seq, flags, t0, t1] = *head;
         Some(Self {
             seq,
-            last: flags & wire::STREAM_FLAG_LAST != 0,
+            last: flags & STREAM_FLAG_LAST != 0,
             tick: u16::from_le_bytes([t0, t1]),
             rows,
             row_bytes,
@@ -133,19 +142,20 @@ impl<'a> StreamFrame<'a> {
     }
 }
 
-/// Serialize the stream head at the front of `buf`: everything row 0
-/// knows. Order-free vs the rows: it never touches bytes past
-/// [`wire::STREAM_HDR`]; a `buf` shorter than that stays untouched.
-pub fn encode_stream_head(stream_seq: u8, last: bool, tick: u16, buf: &mut [u8]) {
-    if let Some(h) = buf.first_chunk_mut::<{ wire::STREAM_HDR }>() {
-        let [t0, t1] = tick.to_le_bytes();
-        *h = [
-            stream_seq,
-            if last { wire::STREAM_FLAG_LAST } else { 0 },
-            t0,
-            t1,
-        ];
-    }
+/// The head of a TEL frame payload: the frame's sequence number, the LAST
+/// flag and the first row's tick.
+#[inline]
+pub const fn stream_head(seq: u8, last: bool, tick: u16) -> [u8; STREAM_HEAD_LEN] {
+    let [t0, t1] = tick.to_le_bytes();
+    [seq, if last { STREAM_FLAG_LAST } else { 0 }, t0, t1]
+}
+
+/// True when the frame ends a TEL burst: a `Stream` status whose head has
+/// the LAST flag.
+#[inline]
+pub fn stream_last(inst: Inst, payload: FrameBytes<'_>) -> bool {
+    inst.result() == Some(ResultCode::Stream)
+        && payload.u8_at(1).is_some_and(|f| f & STREAM_FLAG_LAST != 0)
 }
 
 #[cfg(test)]
@@ -177,39 +187,59 @@ mod tests {
     /// length alone.
     #[test]
     fn stream_frame_takes_its_row_count_from_the_length() {
-        let p = [0x42, wire::STREAM_FLAG_LAST, 0x34, 0x12, 1, 0, 2, 0, 3, 0];
-        let f = StreamFrame::parse(2, &p).expect("a frame");
+        let p = [0x42, STREAM_FLAG_LAST, 0x34, 0x12, 1, 0, 2, 0, 3, 0];
+        let f = StreamFrame::parse(&p, 2).expect("a frame");
         assert_eq!((f.seq, f.last, f.tick, f.len()), (0x42, true, 0x1234, 3));
         let mut rows = f.rows();
         assert_eq!(rows.next(), Some(&[1, 0][..]));
         assert_eq!(rows.nth(1), Some(&[3, 0][..]));
         assert_eq!(rows.next(), None);
-        assert!(StreamFrame::parse(4, &p).is_none(), "a ragged remainder");
-        assert!(StreamFrame::parse(2, &p[..4]).is_none(), "no row");
-        assert!(StreamFrame::parse(2, &p[..3]).is_none(), "no head");
-        assert!(StreamFrame::parse(0, &p).is_none());
+        assert!(StreamFrame::parse(&p, 4).is_none(), "a ragged remainder");
+        assert!(StreamFrame::parse(&p[..4], 2).is_none(), "no row");
+        assert!(StreamFrame::parse(&p[..3], 2).is_none(), "no head");
+        assert!(StreamFrame::parse(&p, 0).is_none());
     }
 
     #[test]
     fn head_carries_seq_flags_and_the_stamp() {
-        let mut buf = [0xEE; wire::STREAM_HDR + 1];
-        encode_stream_head(0x42, true, 0x1234, &mut buf);
-        assert_eq!(buf, [0x42, wire::STREAM_FLAG_LAST, 0x34, 0x12, 0xEE]);
-        let mut short = [0xEE; wire::STREAM_HDR - 1];
-        encode_stream_head(1, false, 2, &mut short);
-        assert_eq!(short, [0xEE; wire::STREAM_HDR - 1]);
+        assert_eq!(
+            stream_head(0x42, true, 0x1234),
+            [0x42, STREAM_FLAG_LAST, 0x34, 0x12]
+        );
+        assert_eq!(stream_head(1, false, 2), [1, 0, 2, 0]);
     }
 
     /// The host detects the burst end from the head the servo encodes.
     #[test]
     fn stream_last_reads_the_encoded_last_flag() {
-        use crate::FrameBytes;
-        use crate::wire::{Inst, ResultCode, stream_last};
         let inst = Inst::status(ResultCode::Stream, false);
-        let mut buf = [0u8; wire::STREAM_HDR + 2];
-        encode_stream_head(0, true, 0, &mut buf);
-        assert!(stream_last(inst, FrameBytes::from(&buf[..])));
-        encode_stream_head(0, false, 0, &mut buf);
-        assert!(!stream_last(inst, FrameBytes::from(&buf[..])));
+        assert!(stream_last(
+            inst,
+            FrameBytes::from(&stream_head(0, true, 0)[..])
+        ));
+        assert!(!stream_last(
+            inst,
+            FrameBytes::from(&stream_head(0, false, 0)[..])
+        ));
+    }
+
+    #[test]
+    fn stream_last_detects_the_burst_end() {
+        use crate::wire::Opcode;
+        let s = Inst::status(ResultCode::Stream, false);
+        assert!(stream_last(
+            s,
+            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
+        ));
+        assert!(!stream_last(s, FrameBytes::from(&[0u8, 0x02][..])));
+        assert!(!stream_last(s, FrameBytes::from(&[0u8][..])));
+        assert!(!stream_last(
+            Inst::status(ResultCode::Ok, false),
+            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
+        ));
+        assert!(!stream_last(
+            Inst::instruction(Opcode::Ping, 0),
+            FrameBytes::from(&[0u8, STREAM_FLAG_LAST][..])
+        ));
     }
 }
