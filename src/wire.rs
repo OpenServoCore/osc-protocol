@@ -311,8 +311,10 @@ pub const REPLY_GAP_US: u32 = 12;
 /// drops it when the line stays silent this long and no break follows.
 pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 
-/// The shortest rescue pulse in microseconds. A servo that sees the line
-/// low for this long switches to the rescue rate. A host sends about 1 ms.
+/// The shortest low a servo takes as a rescue pulse, in microseconds. A
+/// servo never switches to the rescue rate on a shorter low, and it always
+/// switches on an unbroken low of 800 us or more. A host sends at least
+/// 1 ms.
 pub const RESCUE_PULSE_MIN_US: u32 = 300;
 
 /// The rescue rate in baud. A rescue break switches a device to this rate
