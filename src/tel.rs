@@ -33,13 +33,13 @@ impl Chunk {
     }
 }
 
-/// A row's chunks in CONTROL order (`tel_chunk0_addr`, `tel_chunk0_len`,
-/// `tel_chunk1_addr`, `tel_chunk1_len`); a second chunk of length 0 is none.
+/// The chunks of a row, in the order a row carries them. A second chunk of
+/// length 0 means the row has one chunk.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chunks(pub [Chunk; CHUNKS_MAX]);
 
 impl Chunks {
-    /// No chunk at all; not a valid row.
+    /// No chunk at all, which is not a valid row.
     pub const NONE: Self = Self([Chunk::new(0, 0); CHUNKS_MAX]);
 
     /// A row of one chunk, `len` bytes from `addr`.
@@ -57,8 +57,9 @@ impl Chunks {
         self.0[0].len as usize + self.0[1].len as usize
     }
 
-    /// Where table bytes `[addr, addr + width)` ride in a row: their offset,
-    /// or None when no one chunk holds them all.
+    /// The offset in a row of the table bytes `[addr, addr + width)`. `None`
+    /// when no single chunk holds all of them. With a `width` of 0, the address
+    /// one past a chunk's end also has an offset.
     pub const fn offset(&self, addr: u16, width: u16) -> Option<usize> {
         let mut at = 0;
         let mut i = 0;
@@ -73,7 +74,8 @@ impl Chunks {
         None
     }
 
-    /// The four CONTROL registers, LE: one write before `tel_count`.
+    /// The chunk list as the 8 bytes a host writes to arm a burst: `addr(2)`
+    /// and `len(2)` of each chunk, little-endian.
     pub const fn to_le_bytes(&self) -> [u8; 4 * CHUNKS_MAX] {
         let [a, b] = self.0;
         let [a0, a1] = a.addr.to_le_bytes();
@@ -108,8 +110,8 @@ pub struct StreamFrame<'a> {
 }
 
 impl<'a> StreamFrame<'a> {
-    /// None when `payload` cannot be a frame of `row_bytes` rows: shorter
-    /// than the head, no row, or a ragged row remainder.
+    /// `None` when `payload` cannot be a frame of `row_bytes` rows: it is
+    /// shorter than the head, has no row, or ends in part of a row.
     pub fn parse(payload: &'a [u8], row_bytes: usize) -> Option<Self> {
         let (head, rows) = payload.split_first_chunk::<STREAM_HEAD_LEN>()?;
         let n = rows.len().checked_div(row_bytes)?;

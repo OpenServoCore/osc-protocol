@@ -1,14 +1,13 @@
-//! osc-native RX views: a `#[repr(C)]` header over ring bytes plus zero-copy
-//! payload parsers. Layout only - the
-//! chip owns the ring and its cursor; these borrow into it.
+//! The header of a received frame and the payload parsers of READ, WRITE and
+//! MGMT. The parsers borrow the frame's bytes and copy nothing.
 
 use core::fmt;
 
 use crate::bytes::FrameBytes;
 use crate::wire::{self, Id, Inst, MgmtOp};
 
-/// Why a header cannot be dispatched. Frame-level rejects: the
-/// frame is dropped, no reply.
+/// Why a header is refused. A frame with such a header is dropped and gets
+/// no reply.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FrameError {
@@ -64,8 +63,9 @@ impl Header {
         unsafe { &*(b.as_ptr() as *const Header) }
     }
 
-    /// `LEN` must cover INST + CRC (>= 3), `ID` addressable, and - for
-    /// instruction frames - the opcode nonzero.
+    /// Checks that `LEN` is at least 3, that `ID` is a unicast address or
+    /// broadcast, and that an instruction has an opcode. It does not look at the
+    /// anchor byte, the reserved bits or the result code of a status.
     pub fn validate(&self) -> Result<(), FrameError> {
         if self.len < 3 {
             return Err(FrameError::ShortLen);
@@ -100,7 +100,7 @@ impl Header {
     }
 }
 
-/// READ / GREAD span request: `addr(2), count(2)` little-endian.
+/// READ / GREAD span request: `addr(2) count(2)` little-endian.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ReadReq {
     /// First table address.
@@ -123,8 +123,8 @@ impl ReadReq {
     }
 }
 
-/// READ+PROFILE slot request: `slot(1)` names a profile slot instead of
-/// addr+count.
+/// READ+PROFILE request: `slot(1)`, a profile slot in place of an address
+/// and a count.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ProfileReq {
     /// The profile slot to read.
@@ -261,8 +261,8 @@ impl<B: TryFrom<u8>> RebootReq<B> {
     }
 }
 
-/// MGMT ASSIGN args: `uid(16)`, `new_id(1)`; the UID borrowed
-/// from the frame.
+/// MGMT ASSIGN args: `uid(16) new_id(1)`. The UID is borrowed from the
+/// frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct AssignReq<'a> {
     /// The 16-byte UID of the servo to assign.
@@ -285,9 +285,9 @@ impl<'a> AssignReq<'a> {
     }
 }
 
-/// MGMT CAL args: `gap_us(2 LE)`, `gaps(1)` - the host follows the
-/// frame with `gaps + 1` bare breaks spaced exactly `gap_us` apart, its
-/// crystal keeping the spacing. Zero in either field is no train.
+/// MGMT CAL args: `gap_us(2)` little-endian, `gaps(1)`. The host follows the
+/// frame with `gaps + 1` breaks that are `gap_us` microseconds apart, and the
+/// servo calibrates its clock against them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct CalReq {
     /// Spacing between the breaks, microseconds.

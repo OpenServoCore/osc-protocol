@@ -1,10 +1,10 @@
-//! A frame's bytes as up to two contiguous segments. The RX
-//! ring hands frames to the parser in place; a frame that wraps the ring seam
-//! arrives as head + tail. `tail` is empty in the common case, so the
-//! contiguous accessors branch once and stay cheap.
+//! A frame's bytes as up to two slices. A receiver that keeps frames in a ring
+//! buffer reads them in place, and a frame that wraps the end of the ring is a
+//! head slice and a tail slice. The tail is empty for a frame that does not
+//! wrap.
 
-/// A frame's bytes as up to two contiguous segments - `tail` logically follows
-/// `head`. Every accessor is non-panicking (bounds-checked, `Option` returns).
+/// A frame's bytes as a head slice followed by a tail slice. No method
+/// panics. An offset out of range returns `None`.
 #[derive(Copy, Clone)]
 pub struct FrameBytes<'a> {
     head: &'a [u8],
@@ -30,7 +30,7 @@ impl<'a> FrameBytes<'a> {
         self.head.is_empty() && self.tail.is_empty()
     }
 
-    /// Byte `i` in the logical concatenation, or `None` past the end.
+    /// Byte `i`, counted over both slices, or `None` past the end.
     #[inline]
     pub fn u8_at(&self, i: usize) -> Option<u8> {
         let hlen = self.head.len();
@@ -41,14 +41,14 @@ impl<'a> FrameBytes<'a> {
         }
     }
 
-    /// Little-endian `u16` at logical offset `i`.
+    /// The little-endian `u16` at offset `i`.
     #[inline]
     pub fn u16_le_at(&self, i: usize) -> Option<u16> {
         Some(u16::from_le_bytes([self.u8_at(i)?, self.u8_at(i + 1)?]))
     }
 
-    /// The `len`-byte sub-range at logical offset `start`, itself possibly
-    /// spanning the seam. `None` if `[start, start+len)` leaves the view.
+    /// The `len` bytes from offset `start`, which may span both slices. `None`
+    /// when the range leaves the view.
     #[inline]
     pub fn sub(&self, start: usize, len: usize) -> Option<FrameBytes<'a>> {
         let end = start.checked_add(len)?;
@@ -69,14 +69,14 @@ impl<'a> FrameBytes<'a> {
         }
     }
 
-    /// The raw head/tail spans, for callers that copy or forward them directly
-    /// (a split write into a register table, for example).
+    /// The head and the tail slice, for a caller that copies or forwards them
+    /// as they are.
     #[inline]
     pub fn segments(&self) -> (&'a [u8], &'a [u8]) {
         (self.head, self.tail)
     }
 
-    /// The logical bytes in order.
+    /// The bytes in order.
     #[inline]
     pub fn bytes(&self) -> impl Iterator<Item = u8> + 'a {
         let (head, tail) = (self.head, self.tail);
@@ -118,7 +118,6 @@ mod tests {
                 assert_eq!(fb.u8_at(i), Some(b));
             }
             assert_eq!(fb.u8_at(full.len()), None);
-            // Whole-view equality is split-invariant.
             assert_eq!(fb, FrameBytes::from(full));
         }
     }

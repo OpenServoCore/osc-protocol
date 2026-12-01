@@ -1,8 +1,9 @@
-//! osc-native wire primitives: ID, packed `INST` byte, and frame span math.
-//! Layout only - no buffering.
+//! The parts every frame shares: the ID, the packed `INST` byte with its
+//! opcodes and result codes, the MGMT sub-ops, the length math and the
+//! protocol's constants.
 
-/// Frame ID byte. `0x01..=0xF9` unicast, `0xFE` broadcast; `0x00`/`0xFF` and
-/// `0xFA..=0xFD` never address a servo on the wire.
+/// The ID byte of a frame. `0x01..=0xF9` is a unicast address and `0xFE` is
+/// broadcast. The other bytes address no servo.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u8);
@@ -18,7 +19,7 @@ impl Id {
         Self(b)
     }
 
-    /// Validated unicast constructor; accepts only `0x01..=0xF9`.
+    /// An ID from a byte in `0x01..=0xF9`, and `None` for any other byte.
     #[inline]
     pub const fn try_unicast(b: u8) -> Option<Self> {
         match b {
@@ -51,15 +52,15 @@ impl Id {
         self.is_unicast() || self.is_broadcast()
     }
 
-    /// Servo-side "is this frame for me": true when the frame ID (`self`) is
-    /// broadcast or equals the servo's own `other`.
+    /// True when a frame with this ID is for the servo whose own ID is `other`:
+    /// the frame ID is broadcast or equals `other`.
     #[inline]
     pub const fn addresses(self, other: Id) -> bool {
         self.is_broadcast() || self.0 == other.0
     }
 }
 
-/// Instruction opcode, `INST` bits `[6:4]`. `0x0` is invalid.
+/// Instruction opcode, `INST` bits `[6:4]`. `0x0` is not an opcode.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Opcode {
@@ -81,7 +82,8 @@ pub enum Opcode {
 }
 
 impl Opcode {
-    /// `b` is the already-extracted 3-bit field; `0x0` and `>0x7` reject.
+    /// The opcode for the 3-bit field of an `INST` byte. `None` for 0 and for a
+    /// value over 7.
     #[inline]
     pub const fn from_bits(b: u8) -> Option<Opcode> {
         match b {
@@ -97,9 +99,7 @@ impl Opcode {
     }
 }
 
-/// Status result code, `INST` bits `[6:2]`. `10..=31` reserved/invalid.
-/// `Stream` marks a servo-initiated TEL burst frame (not a command ack), so
-/// parsers split the two without state.
+/// Status result code, `INST` bits `[6:2]`. `10..=31` are reserved.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -127,7 +127,8 @@ pub enum ResultCode {
 }
 
 impl ResultCode {
-    /// `b` is the already-extracted 5-bit field; `10..=31` reject.
+    /// The result code for the 5-bit field of an `INST` byte. `None` for a
+    /// reserved value.
     #[inline]
     pub const fn from_bits(b: u8) -> Option<ResultCode> {
         match b {
@@ -181,10 +182,11 @@ impl MgmtOp {
     }
 }
 
-/// Packed `INST` byte. Bit 7 selects the layout: instruction (opcode `[6:4]` +
-/// flags `[3:0]`) or status (result `[6:2]` + bit 1 reserved + ALERT bit 0).
-/// Every bit pattern is representable; validity comes from the typed
-/// accessors.
+/// The packed `INST` byte. Bit 7 picks the layout. An instruction has the
+/// opcode in bits `[6:4]` and the flags in bits `[3:0]`. A status has the
+/// result code in bits `[6:2]`, a reserved bit 1 and the ALERT bit 0. Any byte
+/// can be held, and `opcode` and `result` return `None` for one the protocol
+/// does not define.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Inst(u8);
@@ -239,7 +241,8 @@ impl Inst {
         self.0 & Self::STATUS_BIT != 0
     }
 
-    /// Opcode of an instruction frame; `None` for status frames or opcode `0`.
+    /// The opcode of an instruction byte. `None` for a status byte and for
+    /// opcode 0.
     #[inline]
     pub const fn opcode(self) -> Option<Opcode> {
         if self.is_status() {
@@ -248,33 +251,34 @@ impl Inst {
         Opcode::from_bits((self.0 >> 4) & 0x07)
     }
 
-    /// The HOLD flag (bit 0).
+    /// The HOLD flag (bit 0) of an instruction byte. On a status byte it reads
+    /// the ALERT bit.
     #[inline]
     pub const fn hold(self) -> bool {
         self.0 & Self::FLAG_HOLD != 0
     }
 
-    /// Bit 0's read-side meaning: on READ/GREAD the payload names a
-    /// profile slot instead of addr+count. Same bit as HOLD.
+    /// The PROFILE flag of a READ or GREAD: the payload names a profile slot in
+    /// place of an address and a count. It is the same bit as HOLD.
     #[inline]
     pub const fn profile(self) -> bool {
         self.hold()
     }
 
-    /// The NOREPLY flag (bit 2).
+    /// The NOREPLY flag (bit 2) of an instruction byte.
     #[inline]
     pub const fn noreply(self) -> bool {
         self.0 & Self::FLAG_NOREPLY != 0
     }
 
-    /// The PER_TARGET flag (bit 3).
+    /// The PER_TARGET flag (bit 3) of an instruction byte.
     #[inline]
     pub const fn per_target(self) -> bool {
         self.0 & Self::FLAG_PER_TARGET != 0
     }
 
-    /// Result code of a status frame; `None` for instruction frames or a
-    /// reserved code.
+    /// The result code of a status byte. `None` for an instruction byte and
+    /// for a reserved code.
     #[inline]
     pub const fn result(self) -> Option<ResultCode> {
         if !self.is_status() {
@@ -284,14 +288,15 @@ impl Inst {
     }
 
     /// The ALERT bit (bit 0) of a status byte. The servo sets it while its
-    /// alarm register is nonzero.
+    /// alarm register is nonzero. On an instruction byte it reads the HOLD flag.
     #[inline]
     pub const fn alert(self) -> bool {
         self.0 & Self::ALERT_BIT != 0
     }
 }
 
-/// Max payload bytes; sized so the largest frame fits whole in the ring.
+/// The most payload bytes a frame carries. `LEN` is one byte and counts 3
+/// more.
 pub const MAX_PAYLOAD: u8 = 252;
 
 /// Bytes of the largest frame in a buffer, the anchor byte included. A
@@ -302,30 +307,25 @@ pub const MAX_FRAME: usize = footprint(len_for(MAX_PAYLOAD));
 /// the end of the frame it answers, at every baud rate.
 pub const REPLY_GAP_US: u32 = 12;
 
-/// Byte-times of ring silence that kill a parked partial frame with
-/// no break behind it, servo-side. Hosts pace one after garble as margin for
-/// servos without the break stamp; a later break ends the junk on its own.
+/// The starve horizon in byte-times. A servo that holds part of a frame
+/// drops it when the line stays silent this long and no break follows.
 pub const STARVE_HORIZON_BYTE_TIMES: u32 = 64;
 
-/// Rescue pulse: the servo sampler declares rescue at this much
-/// continuous dominant low; hosts send ~1 ms for sampler-jitter margin.
+/// The shortest rescue pulse in microseconds. A servo that sees the line
+/// low for this long switches to the rescue rate. A host sends about 1 ms.
 pub const RESCUE_PULSE_MIN_US: u32 = 300;
 
 /// The rescue rate in baud. A rescue break switches a device to this rate
 /// from any configured rate.
 pub const RESCUE_BAUD_HZ: u32 = 500_000;
 
-/// UID field width in bytes: UUID-width, fixed. A chip fills it
-/// LSB-first from its silicon ID and zero-pads the tail (the V006's 96-bit
-/// ESIG leaves the top four bytes zero); no catalog MCU exceeds 128 bits.
+/// Bytes in a UID. A device fills it from its chip's unique ID, least
+/// significant byte first, and pads it with zeros.
 pub const UID_LEN: usize = 16;
 
-/// ENUM reply slots: a broadcast-ENUM reply delays its trigger by
-/// `0..ENUM_REPLY_SLOTS` byte-times, drawn from the responder's UID CRC
-/// XOR its free-running tick. Same-die matchers run cycle-identical
-/// firmware and otherwise answer in unison - and two near-equal frames
-/// superimposed sub-bit-aligned read back as ONE clean frame instead of
-/// the collision garble the walk descends on.
+/// Slots a reply to a broadcast ENUM is spread over. A servo delays its
+/// reply by `0..ENUM_REPLY_SLOTS` byte-times, so two servos that match the
+/// same prefix rarely answer at the same moment.
 pub const ENUM_REPLY_SLOTS: u8 = 16;
 
 /// Bit-times per character on the wire: start, 8 data, stop.
@@ -339,29 +339,28 @@ pub const BREAK_BIT_TIMES: u32 = 11;
 /// not change the CRC.
 pub const ANCHOR_BYTE: u8 = 0x00;
 
-/// `LEN` for a `p`-byte payload: `INST + payload + CRC` = `3 + p`.
-/// Caller keeps `p <= MAX_PAYLOAD`.
+/// `LEN` for a payload of `p` bytes, `3 + p`. The caller keeps `p` at most
+/// [`MAX_PAYLOAD`].
 #[inline]
 pub const fn len_for(p: u8) -> u8 {
     3 + p
 }
 
-/// Payload length recovered from `LEN`: `len - 3` (validate guarantees
-/// `LEN >= 3`).
+/// The payload length for a `LEN`, `len - 3`. The caller passes a `LEN` of
+/// 3 or more.
 #[inline]
 pub const fn payload_len(len: u8) -> u8 {
     len - 3
 }
 
-/// Ring bytes for a frame including the break byte: `3 + len` (max 258).
+/// Bytes a frame takes in a buffer with its anchor byte, `3 + len`.
 #[inline]
 pub const fn footprint(len: u8) -> usize {
     3 + len as usize
 }
 
-/// Anchor-inclusive feed-span length (`1 + len`): the wire checksum covers
-/// `ID .. payload`, but a span counted from the anchor includes the
-/// break's `0x00` no-op byte - the form receivers and buffers use.
+/// Bytes from the anchor up to the CRC, `1 + len`. The CRC is defined over
+/// `ID .. payload`, and the anchor's `0x00` in front does not change it.
 #[inline]
 pub const fn covered_len(len: u8) -> usize {
     1 + len as usize

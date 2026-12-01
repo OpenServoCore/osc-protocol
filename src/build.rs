@@ -144,8 +144,9 @@ pub fn gread_profile_per_target(
     Ok(total)
 }
 
-/// Uniform GWRITE: `addr(2) count(1)` head, then [`push`](Self::push) per
-/// `[id(1) data(count)]` entry. Entry data length is pinned to `count`.
+/// Builds a uniform GWRITE: an `addr(2) count(1)` head, then one
+/// [`push`](Self::push) per `[id(1) data(count)]` entry. The data of every
+/// entry is `count` bytes.
 #[derive(Debug)]
 pub struct GwriteUniformBuilder<'a> {
     dst: &'a mut [u8],
@@ -192,8 +193,8 @@ impl<'a> GwriteUniformBuilder<'a> {
     }
 }
 
-/// PER_TARGET GWRITE: [`push`](Self::push) per `[id(1) addr(2) count(1)
-/// data(count)]` entry, each entry's data sizing itself.
+/// Builds a PER_TARGET GWRITE: one [`push`](Self::push) per `[id(1) addr(2)
+/// count(1) data(count)]` entry. Each entry has its own address and length.
 #[derive(Debug)]
 pub struct GwritePerTargetBuilder<'a> {
     dst: &'a mut [u8],
