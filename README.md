@@ -76,6 +76,7 @@ The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the
 | [Design choices](docs/design.md) | What the types refuse, and every rule the caller has to follow where the crate takes speed over a check. |
 | [The osc-native specification](docs/specification.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
 | [The rationale](docs/rationale.md) | Why the protocol is built the way it is. Not normative. |
+| [Hardware](docs/hardware.md) | What a microcontroller and the wiring need in order to implement the protocol. Not normative. |
 
 ## Status
 
