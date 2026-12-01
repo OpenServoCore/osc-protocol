@@ -30,8 +30,7 @@ use osc_protocol::{FrameBytes, build, crc};
 let mut buf = FrameBuf::<16>::new();
 buf.start(Id::new(3), Inst::instruction(Opcode::Read, 0));
 let p = build::read(buf.payload_mut(), 0x0200, 8).unwrap();
-buf.finish(p as u8);
-let frame = buf.seal();
+let frame = buf.finish(p).unwrap().seal();
 assert_eq!(
     frame,
     &[0x00, 0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00, 0x15, 0x70]
@@ -51,7 +50,7 @@ The `examples` folder has a READ with the servo's reply and a group read. Run th
 
 ## Design choices
 
-The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. `FrameBuf::seal` computes the CRC in software. A chip with a CRC unit calls `FrameBuf::set_crc` with its own result, and `crc::bitrev16` converts the result of a unit that works LSB-first.
+The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. `Unsealed::seal` computes the CRC in software. A chip with a CRC unit calls `Unsealed::set_crc` with its own result, and `crc::bitrev16` converts the result of a unit that works LSB-first.
 
 Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so any of it can be called from an interrupt handler.
 
@@ -62,8 +61,7 @@ Where a rule cannot be put in the types, the crate takes speed and flexibility o
 - The caller checks the header with `Header::validate` and the CRC before parsing the payload, because the payload parsers only check its shape.
 - `Header::payload_len` and `wire::payload_len` must only be called on a `LEN` of 3 or more, because they subtract 3 without a check.
 - An `Id` from an untrusted byte must be made with `Id::try_unicast` or checked with `Id::is_valid`, because `Id::new` takes any byte.
-- The caller keeps the payload length it passes to `FrameBuf::finish` at most `MAX_PAYLOAD` and at most `N - 6`, because it is only checked with `debug_assert`, and `wire::len_for` has the same limit.
-- `FrameBuf::finish` must come before `covered`, `set_crc`, `frame` or `seal`, because they read `LEN` back from the buffer.
+- `FrameBuf::frame` returns a frame only after `FrameBuf::finish`, because it reads `LEN` back from the buffer.
 
 The crate docs have the full list under "Design choices".
 

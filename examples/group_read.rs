@@ -15,8 +15,7 @@ fn main() {
     let mut out = FrameBuf::<64>::new();
     out.start(Id::BROADCAST, Inst::instruction(Opcode::Gread, 0));
     let p = build::gread_uniform(out.payload_mut(), 0x0084, 8, &ids).expect("fits");
-    out.finish(p as u8);
-    let frame = out.seal().to_vec();
+    let frame = out.finish(p).expect("fits").seal().to_vec();
 
     // Every servo on the bus parses the same payload. A group instruction
     // names its servos in the payload, so the frame goes to broadcast.
@@ -52,8 +51,7 @@ fn main() {
         Inst::instruction(Opcode::Gread, Inst::FLAG_PER_TARGET),
     );
     let p = build::gread_per_target(out.payload_mut(), &targets).expect("fits");
-    out.finish(p as u8);
-    let frame = out.seal().to_vec();
+    let frame = out.finish(p).expect("fits").seal().to_vec();
 
     let h = Header::from_bytes(frame[..Header::SIZE].try_into().unwrap());
     assert!(h.inst.per_target());

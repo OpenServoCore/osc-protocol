@@ -36,8 +36,7 @@ fn main() {
     let mut out = FrameBuf::<64>::new();
     out.start(Id::new(3), Inst::instruction(Opcode::Read, 0));
     let p = build::read(out.payload_mut(), 0x0200, 8).expect("fits");
-    out.finish(p as u8);
-    let request = out.seal().to_vec();
+    let request = out.finish(p).expect("fits").seal().to_vec();
     assert_eq!(
         request,
         [0x00, 0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00, 0x15, 0x70]
@@ -58,8 +57,7 @@ fn main() {
     let mut reply = FrameBuf::<64>::new();
     reply.start(own, Inst::status(ResultCode::Ok, false));
     reply.payload_mut()[..span.len()].copy_from_slice(span);
-    reply.finish(span.len() as u8);
-    let status = reply.seal().to_vec();
+    let status = reply.finish(span.len()).expect("fits").seal().to_vec();
     println!("servo answers break + {}", hex(&status[1..]));
 
     // The host checks the status and takes the data.
