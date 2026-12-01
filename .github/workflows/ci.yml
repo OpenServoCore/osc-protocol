@@ -27,6 +27,8 @@ jobs:
         run: cargo build
       - name: cargo test (doctests included)
         run: cargo test
+      - name: cargo test --release
+        run: cargo test --release
       - name: cargo doc
         run: cargo doc --no-deps
         env:
@@ -35,3 +37,50 @@ jobs:
         run: |
           cargo run --example read
           cargo run --example group_read
+      - name: tests of the packaged crate
+        run: |
+          cargo package
+          tar xzf target/package/osc-protocol-*.crate -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/osc-protocol-*
+          cargo test
+
+  msrv:
+    name: msrv 1.92
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.92
+        uses: dtolnay/rust-toolchain@1.92
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo build
+        run: cargo build
+      - name: cargo test
+        run: cargo test
+
+  bare-metal:
+    name: bare-metal targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable + targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: riscv32imc-unknown-none-elf, thumbv6m-none-eabi
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo build (riscv32imc)
+        run: cargo build --release --target riscv32imc-unknown-none-elf
+      - name: cargo build (thumbv6m)
+        run: cargo build --release --target thumbv6m-none-eabi
+
+  miri:
+    name: miri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (nightly + miri)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo miri test
+        run: cargo miri test
