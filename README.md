@@ -12,10 +12,10 @@ The crate is not on crates.io yet, so add it as a git dependency:
 
 ```toml
 [dependencies]
-osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol", features = ["software-crc"] }
+osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol" }
 ```
 
-Turn on `software-crc` for a host tool. A chip with a CRC peripheral can leave it off and supply the CRC from that peripheral.
+The crate has no feature flags.
 
 ## Example
 
@@ -51,7 +51,7 @@ The `examples` folder has a READ with the servo's reply and a group read. Run th
 
 ## Design choices
 
-The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. The CRC can come from a hardware CRC unit through `FrameBuf::set_crc`, and `crc::bitrev16` converts the result of a unit that works LSB-first.
+The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. `FrameBuf::seal` computes the CRC in software. A chip with a CRC unit calls `FrameBuf::set_crc` with its own result, and `crc::bitrev16` converts the result of a unit that works LSB-first.
 
 Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so any of it can be called from an interrupt handler.
 
@@ -67,12 +67,6 @@ Where a rule cannot be put in the types, the crate takes speed and flexibility o
 - `FrameBuf::finish` must come before `covered`, `set_crc`, `frame` or `seal`, because they read `LEN` back from the buffer.
 
 The crate docs have the full list under "Design choices".
-
-## Features
-
-- `software-crc` adds `FrameBuf::seal`, which computes the CRC in software and writes it into the frame.
-
-No feature is on by default.
 
 ## The spec
 

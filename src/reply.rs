@@ -88,8 +88,9 @@ impl<const N: usize> FrameBuf<N> {
         &mut self.bytes
     }
 
-    /// Compute and store the CRC over the covered span, returning the frame.
-    #[cfg(feature = "software-crc")]
+    /// Computes the CRC over the covered span in software, stores it and
+    /// returns the frame. A chip with a CRC peripheral calls
+    /// [`set_crc`](Self::set_crc) with its own result instead.
     #[inline]
     pub fn seal(&mut self) -> &[u8] {
         let crc = crate::crc::osc_crc(self.covered());
@@ -105,7 +106,7 @@ impl<const N: usize> Default for FrameBuf<N> {
     }
 }
 
-#[cfg(all(test, feature = "software-crc"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::frame::Header;
