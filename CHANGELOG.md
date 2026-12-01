@@ -4,7 +4,7 @@
 
 The first release.
 
-- `wire`: IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, frame length math and the protocol constants.
+- `wire`: IDs, the `INST` byte, opcodes, result codes, MGMT sub-ops, frame length math and the protocol constants. The three lengths of the rescue pulse are `RESCUE_PULSE_MIN_US`, `RESCUE_PULSE_ALWAYS_US` and `RESCUE_PULSE_HOST_US`.
 - `frame`: the received header with its checks, and parsers for the READ, READ+PROFILE, WRITE and MGMT payloads (ENUM, ASSIGN, REBOOT and CAL args). `RebootReq` takes the device's own rate type.
 - `group`: GREAD and GWRITE payload views in the uniform and the per-target form, profile reads included.
 - `build`: a payload builder for every instruction. A builder returns a `build::Error` when it refuses.
