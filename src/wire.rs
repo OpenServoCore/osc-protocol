@@ -7,7 +7,7 @@ use crate::bytes::FrameBytes;
 /// `0xFA..=0xFD` never address a servo on the wire.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct Id(pub u8);
+pub struct Id(u8);
 
 impl Id {
     /// The broadcast address, `0xFE`.
@@ -189,7 +189,7 @@ impl MgmtOp {
 /// accessors.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct Inst(pub u8);
+pub struct Inst(u8);
 
 impl Inst {
     /// Bit 0 on writes: stage the write, COMMIT applies it.
@@ -205,6 +205,18 @@ impl Inst {
     const FLAG_MASK: u8 = Self::FLAG_HOLD | Self::FLAG_NOREPLY | Self::FLAG_PER_TARGET;
     const STATUS_BIT: u8 = 0x80;
     const ALERT_BIT: u8 = 1 << 0;
+
+    /// Any byte, unchecked, as read from a frame.
+    #[inline]
+    pub const fn from_byte(b: u8) -> Self {
+        Self(b)
+    }
+
+    /// The raw byte.
+    #[inline]
+    pub const fn as_byte(self) -> u8 {
+        self.0
+    }
 
     /// An instruction byte. Only the `FLAG_*` bits of `flags` are kept, so
     /// the reserved bit is always 0.
@@ -442,9 +454,9 @@ mod tests {
     #[test]
     fn inst_instruction_keeps_only_the_defined_flags() {
         let all = Inst::FLAG_HOLD | Inst::FLAG_NOREPLY | Inst::FLAG_PER_TARGET;
-        assert_eq!(Inst::instruction(Opcode::Write, 0xFF).0, 0x30 | all);
+        assert_eq!(Inst::instruction(Opcode::Write, 0xFF).as_byte(), 0x30 | all);
         // Bit 1 is reserved and stays 0.
-        assert_eq!(Inst::instruction(Opcode::Write, 0x02).0, 0x30);
+        assert_eq!(Inst::instruction(Opcode::Write, 0x02).as_byte(), 0x30);
         // A flag byte with bit 7 set does not make a status.
         assert!(!Inst::instruction(Opcode::Write, 0x80).is_status());
     }
@@ -470,7 +482,7 @@ mod tests {
     #[test]
     fn inst_status_no_flags() {
         let s = Inst::status(ResultCode::Ok, false);
-        assert_eq!(s.0, 0x80);
+        assert_eq!(s.as_byte(), 0x80);
         assert!(!s.alert());
         assert_eq!(s.result(), Some(ResultCode::Ok));
     }
