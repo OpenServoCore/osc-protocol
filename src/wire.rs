@@ -371,25 +371,22 @@ pub const fn covered_len(len: u8) -> usize {
 mod tests {
     use super::*;
 
-    #[test]
-    fn id_classification() {
-        assert!(Id::BROADCAST.is_broadcast());
-        assert!(Id::BROADCAST.is_valid());
-        assert!(!Id::BROADCAST.is_unicast());
-        assert!(Id::new(0x01).is_unicast());
-        assert!(Id::new(0xF9).is_unicast());
-        assert!(!Id::new(0x00).is_valid());
-        assert!(!Id::new(0xFF).is_valid());
-        assert!(!Id::new(0xFA).is_valid());
-    }
+    // PROFILE and HOLD are the same bit, read by the opcode.
+    const _: () = assert!(Inst::FLAG_PROFILE == Inst::FLAG_HOLD);
 
     #[test]
-    fn id_try_unicast() {
-        assert_eq!(Id::try_unicast(0x00), None);
-        assert_eq!(Id::try_unicast(0x01), Some(Id::new(0x01)));
-        assert_eq!(Id::try_unicast(0xF9), Some(Id::new(0xF9)));
-        assert_eq!(Id::try_unicast(0xFA), None);
-        assert_eq!(Id::try_unicast(0xFE), None);
+    fn id_classes_cover_every_byte() {
+        for b in 0..=u8::MAX {
+            let id = Id::new(b);
+            let unicast = (0x01..=0xF9).contains(&b);
+            let broadcast = b == 0xFE;
+            assert_eq!(id.as_byte(), b);
+            assert_eq!(id.is_unicast(), unicast, "{b:#04X}");
+            assert_eq!(id.is_broadcast(), broadcast, "{b:#04X}");
+            assert_eq!(id.is_valid(), unicast || broadcast, "{b:#04X}");
+            assert_eq!(Id::try_unicast(b), unicast.then_some(id), "{b:#04X}");
+        }
+        assert_eq!(Id::BROADCAST, Id::new(0xFE));
     }
 
     #[test]
@@ -400,43 +397,74 @@ mod tests {
     }
 
     #[test]
-    fn opcode_from_bits() {
-        assert_eq!(Opcode::from_bits(0x0), None);
-        assert_eq!(Opcode::from_bits(0x1), Some(Opcode::Ping));
-        assert_eq!(Opcode::from_bits(0x7), Some(Opcode::Mgmt));
+    fn opcode_from_bits_covers_every_byte() {
+        use Opcode::*;
+        let all = [Ping, Read, Write, Commit, Gread, Gwrite, Mgmt];
+        for b in 0..=u8::MAX {
+            let want = all.iter().copied().find(|op| *op as u8 == b);
+            assert_eq!(Opcode::from_bits(b), want, "{b:#04X}");
+        }
+        assert_eq!(all.map(|op| op as u8), [1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
-    fn result_from_bits() {
-        assert_eq!(ResultCode::from_bits(0), Some(ResultCode::Ok));
-        assert_eq!(
-            ResultCode::from_bits(7),
-            Some(ResultCode::PredecessorSilent)
-        );
-        assert_eq!(ResultCode::from_bits(8), Some(ResultCode::Hardware));
-        assert_eq!(ResultCode::from_bits(9), Some(ResultCode::Stream));
-        assert_eq!(ResultCode::from_bits(10), None);
-        assert_eq!(ResultCode::from_bits(31), None);
+    fn result_from_bits_covers_every_byte() {
+        use ResultCode::*;
+        let all = [
+            Ok,
+            Instruction,
+            Range,
+            Access,
+            Validation,
+            Busy,
+            Limit,
+            PredecessorSilent,
+            Hardware,
+            Stream,
+        ];
+        for b in 0..=u8::MAX {
+            let want = all.iter().copied().find(|r| *r as u8 == b);
+            assert_eq!(ResultCode::from_bits(b), want, "{b:#04X}");
+        }
+        assert_eq!(all.map(|r| r as u8), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
-    fn mgmt_from_byte() {
-        assert_eq!(MgmtOp::from_byte(0x00), None);
-        assert_eq!(MgmtOp::from_byte(0x01), Some(MgmtOp::Enum));
-        assert_eq!(MgmtOp::from_byte(0x05), Some(MgmtOp::Factory));
-        assert_eq!(MgmtOp::from_byte(0x06), Some(MgmtOp::Cal));
-        assert_eq!(MgmtOp::from_byte(0x07), None);
+    fn mgmt_from_byte_covers_every_byte() {
+        use MgmtOp::*;
+        let all = [Enum, Assign, Save, Reboot, Factory, Cal];
+        for b in 0..=u8::MAX {
+            let want = all.iter().copied().find(|op| *op as u8 == b);
+            assert_eq!(MgmtOp::from_byte(b), want, "{b:#04X}");
+        }
+        assert_eq!(all.map(|op| op as u8), [1, 2, 3, 4, 5, 6]);
     }
 
     #[test]
-    fn inst_instruction_roundtrip() {
-        let i = Inst::instruction(Opcode::Write, Inst::FLAG_HOLD | Inst::FLAG_NOREPLY);
-        assert!(!i.is_status());
-        assert_eq!(i.opcode(), Some(Opcode::Write));
-        assert!(i.hold());
-        assert!(i.noreply());
-        assert!(!i.per_target());
-        assert_eq!(i.result(), None);
+    fn inst_round_trips_every_opcode_and_flag() {
+        use Opcode::*;
+        for op in [Ping, Read, Write, Commit, Gread, Gwrite, Mgmt] {
+            for flags in [
+                0,
+                Inst::FLAG_HOLD,
+                Inst::FLAG_NOREPLY,
+                Inst::FLAG_PER_TARGET,
+                Inst::FLAG_HOLD | Inst::FLAG_NOREPLY | Inst::FLAG_PER_TARGET,
+            ] {
+                let i = Inst::instruction(op, flags);
+                assert!(!i.is_status());
+                assert_eq!(i.opcode(), Some(op));
+                assert_eq!(i.result(), None);
+                assert_eq!(i.hold(), flags & Inst::FLAG_HOLD != 0);
+                assert_eq!(i.profile(), flags & Inst::FLAG_PROFILE != 0);
+                assert_eq!(i.noreply(), flags & Inst::FLAG_NOREPLY != 0);
+                assert_eq!(i.per_target(), flags & Inst::FLAG_PER_TARGET != 0);
+                assert_eq!(Inst::from_byte(i.as_byte()), i);
+            }
+        }
+        // The byte of a WRITE with HOLD and NOREPLY, bit by bit.
+        let i = Inst::instruction(Write, Inst::FLAG_HOLD | Inst::FLAG_NOREPLY);
+        assert_eq!(i.as_byte(), 0b0011_0101);
     }
 
     #[test]
@@ -450,52 +478,48 @@ mod tests {
     }
 
     #[test]
-    fn inst_profile_is_bit0_read_side() {
-        let r = Inst::instruction(Opcode::Read, Inst::FLAG_PROFILE);
-        assert!(r.profile());
-        assert!(r.hold());
-        let plain = Inst::instruction(Opcode::Read, 0);
-        assert!(!plain.profile());
+    fn inst_status_round_trips_every_result() {
+        for bits in 0..=9 {
+            let result = ResultCode::from_bits(bits).unwrap();
+            for alert in [false, true] {
+                let s = Inst::status(result, alert);
+                assert!(s.is_status());
+                assert_eq!(s.result(), Some(result));
+                assert_eq!(s.alert(), alert);
+                assert_eq!(s.opcode(), None);
+                assert_eq!(s.as_byte(), 0x80 | (bits << 2) | alert as u8);
+            }
+        }
     }
 
     #[test]
-    fn inst_status_roundtrip() {
-        let s = Inst::status(ResultCode::Range, true);
-        assert!(s.is_status());
-        assert_eq!(s.result(), Some(ResultCode::Range));
-        assert!(s.alert());
-        assert_eq!(s.opcode(), None);
-    }
-
-    #[test]
-    fn inst_status_no_flags() {
-        let s = Inst::status(ResultCode::Ok, false);
-        assert_eq!(s.as_byte(), 0x80);
-        assert!(!s.alert());
-        assert_eq!(s.result(), Some(ResultCode::Ok));
+    fn inst_rejects_what_the_protocol_does_not_define() {
+        // An instruction byte with opcode 0, and a status with a reserved
+        // result code.
+        assert_eq!(Inst::from_byte(0x00).opcode(), None);
+        for bits in 10..=31u8 {
+            let s = Inst::from_byte(0x80 | (bits << 2));
+            assert!(s.is_status());
+            assert_eq!(s.result(), None, "{bits}");
+        }
     }
 
     #[test]
     fn span_math() {
         assert_eq!(len_for(2), 5);
         assert_eq!(payload_len(5), 2);
-        // Odd payload: no pad, LEN even-legal.
         assert_eq!(len_for(3), 6);
         assert_eq!(payload_len(6), 3);
         // PING: empty payload.
         assert_eq!(len_for(0), 3);
+        assert_eq!(payload_len(3), 0);
+        assert_eq!(covered_len(3), 4);
+        assert_eq!(footprint(3), 6);
         // Largest frame.
         assert_eq!(len_for(MAX_PAYLOAD), 255);
+        assert_eq!(payload_len(255), MAX_PAYLOAD);
         assert_eq!(footprint(255), 258);
         assert_eq!(MAX_FRAME, 258);
         assert_eq!(covered_len(255), 256);
-    }
-
-    #[test]
-    fn span_covered_matches_vectors() {
-        // "00 05 07 30 80 01 2C 01" - WRITE id 5, p=4 payload, LEN 7.
-        assert_eq!(len_for(4), 7);
-        assert_eq!(covered_len(7), 8);
-        assert_eq!(footprint(7), 10);
     }
 }

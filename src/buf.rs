@@ -23,7 +23,12 @@ impl<const N: usize> FrameBuf<N> {
     /// `INST` and the CRC.
     const MIN: usize = 6;
 
-    /// A zeroed buffer. An `N` below 6 fails to build.
+    /// A zeroed buffer. An `N` below 6 fails to build. `cargo check` does
+    /// not report it, because the check runs when the code is generated.
+    ///
+    /// ```compile_fail
+    /// let buf = osc_protocol::buf::FrameBuf::<5>::new();
+    /// ```
     #[inline]
     pub const fn new() -> Self {
         const { assert!(N >= Self::MIN) }
@@ -132,7 +137,6 @@ impl<'a> Unsealed<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::Header;
     use crate::wire::{Opcode, ResultCode};
 
     #[test]
@@ -180,7 +184,6 @@ mod tests {
         pl[..2].copy_from_slice(&0x0100u16.to_le_bytes());
         pl[2] = 0xAA;
         let frame = b.finish(3).unwrap().seal();
-        assert_eq!(frame[3], 0x30);
         assert_eq!(
             frame,
             &[0x00, 0x02, 0x06, 0x30, 0x00, 0x01, 0xAA, 0x07, 0x0D]
@@ -237,15 +240,16 @@ mod tests {
     }
 
     #[test]
-    fn status_frame_round_trips() {
-        let mut b = FrameBuf::<16>::new();
-        b.start(Id::new(7), Inst::status(ResultCode::Ok, false));
-        let frame = b.finish(0).unwrap().seal();
+    fn a_new_buffer_is_zeroed() {
+        assert_eq!(FrameBuf::<12>::new().bytes(), &[0u8; 12]);
+        assert_eq!(FrameBuf::<12>::default().bytes(), &[0u8; 12]);
+    }
 
-        let h = Header::from_bytes(frame[..4].try_into().unwrap());
-        assert_eq!(h.id, Id::new(7));
-        assert!(h.inst.is_status());
-        assert_eq!(h.inst.result(), Some(ResultCode::Ok));
-        assert_eq!(h.validate(), Ok(()));
+    #[test]
+    fn start_writes_the_anchor_id_and_inst() {
+        let mut b = FrameBuf::<8>::new();
+        *b.bytes_mut() = [0xEE; 8];
+        b.start(Id::new(7), Inst::status(ResultCode::Range, true));
+        assert_eq!(b.bytes()[..4], [0x00, 0x07, 0x00, 0x89]);
     }
 }
