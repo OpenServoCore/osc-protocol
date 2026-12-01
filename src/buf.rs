@@ -124,7 +124,7 @@ impl<'a> Unsealed<'a> {
     /// result instead.
     #[inline]
     pub fn seal(self) -> &'a [u8] {
-        let crc = crc::osc_crc(self.covered());
+        let crc = crc::checksum(self.covered());
         self.set_crc(crc)
     }
 }

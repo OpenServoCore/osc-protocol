@@ -15,7 +15,7 @@ const POLY_REFLECTED: u16 = 0xA001;
 /// Fold one byte into a running CRC. The servo's hot-path tail folds use
 /// this so they stay inline.
 #[inline]
-pub fn osc_crc_byte(mut crc: u16, byte: u8) -> u16 {
+pub fn update_byte(mut crc: u16, byte: u8) -> u16 {
     crc ^= byte as u16;
     for _ in 0..8 {
         crc = if crc & 1 != 0 {
@@ -30,17 +30,17 @@ pub fn osc_crc_byte(mut crc: u16, byte: u8) -> u16 {
 /// osc-CRC-16 over `covered` (the frame bytes from `ID` through the last payload byte; an anchor-inclusive
 /// span with its leading `0x00` yields the same value).
 #[inline]
-pub fn osc_crc(covered: &[u8]) -> u16 {
-    osc_crc_continue(0, covered)
+pub fn checksum(covered: &[u8]) -> u16 {
+    update(0, covered)
 }
 
 /// Accumulate `chunk` into a running CRC - byte-wise, so chunks may split
 /// anywhere (mirrors the hardware engine spanning DMA arms).
-/// `osc_crc(x) == osc_crc_continue(0, x)`.
+/// `checksum(x) == update(0, x)`.
 #[inline(never)]
-pub fn osc_crc_continue(mut crc: u16, chunk: &[u8]) -> u16 {
+pub fn update(mut crc: u16, chunk: &[u8]) -> u16 {
     for &b in chunk {
-        crc = osc_crc_byte(crc, b);
+        crc = update_byte(crc, b);
     }
     crc
 }
@@ -64,32 +64,38 @@ mod tests {
 
     #[test]
     fn catalog_check_value() {
-        assert_eq!(osc_crc(b"123456789"), 0xBB3D);
+        assert_eq!(checksum(b"123456789"), 0xBB3D);
     }
 
     #[test]
     fn spec_vectors() {
-        assert_eq!(osc_crc(&[0x01, 0x03, 0x10]), 0xFC50);
-        assert_eq!(osc_crc(&[0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01]), 0xB3B1);
-        assert_eq!(osc_crc(&[0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00]), 0x7015);
-        assert_eq!(osc_crc(&[0x02, 0x06, 0x30, 0x00, 0x01, 0xAA]), 0x0D07);
+        assert_eq!(checksum(&[0x01, 0x03, 0x10]), 0xFC50);
+        assert_eq!(
+            checksum(&[0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01]),
+            0xB3B1
+        );
+        assert_eq!(
+            checksum(&[0x03, 0x07, 0x20, 0x00, 0x02, 0x08, 0x00]),
+            0x7015
+        );
+        assert_eq!(checksum(&[0x02, 0x06, 0x30, 0x00, 0x01, 0xAA]), 0x0D07);
     }
 
     #[test]
     fn leading_zero_is_a_noop() {
         assert_eq!(
-            osc_crc(&[0x00, 0x01, 0x03, 0x10]),
-            osc_crc(&[0x01, 0x03, 0x10])
+            checksum(&[0x00, 0x01, 0x03, 0x10]),
+            checksum(&[0x01, 0x03, 0x10])
         );
     }
 
     #[test]
     fn split_anywhere_matches_whole() {
         let v = [0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01];
-        let whole = osc_crc(&v);
+        let whole = checksum(&v);
         for split in 0..=v.len() {
             let (a, b) = v.split_at(split);
-            let crc = osc_crc_continue(osc_crc_continue(0, a), b);
+            let crc = update(update(0, a), b);
             assert_eq!(crc, whole, "split at {split}");
         }
     }
@@ -97,14 +103,14 @@ mod tests {
     #[test]
     fn byte_fold_matches_span() {
         let v = [0x05, 0x07, 0x30, 0x80, 0x01, 0x2C, 0x01];
-        let folded = v.iter().fold(0, |c, &b| osc_crc_byte(c, b));
-        assert_eq!(folded, osc_crc(&v));
+        let folded = v.iter().fold(0, |c, &b| update_byte(c, b));
+        assert_eq!(folded, checksum(&v));
     }
 
     #[test]
     fn bitrev16_matches_silicon_fingerprint() {
         // V006 SPI CRC unit, LSB-first: TCRCR("12345678") = 0xB93C = bitrev16(ARC 0x3C9D).
-        assert_eq!(osc_crc(b"12345678"), 0x3C9D);
+        assert_eq!(checksum(b"12345678"), 0x3C9D);
         assert_eq!(bitrev16(0x3C9D), 0xB93C);
         assert_eq!(bitrev16(bitrev16(0x1234)), 0x1234);
     }

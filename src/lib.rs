@@ -89,7 +89,7 @@
 //! assert_eq!(h.inst.opcode(), Some(Opcode::Read));
 //! let covered = h.covered_len();
 //! let sent = u16::from_le_bytes([frame[covered], frame[covered + 1]]);
-//! assert_eq!(crc::osc_crc(&frame[..covered]), sent);
+//! assert_eq!(crc::checksum(&frame[..covered]), sent);
 //! let payload = FrameBytes::from(&frame[Header::SIZE..covered]);
 //! let req = ReadReq::parse(payload).unwrap();
 //! assert_eq!((req.addr, req.count), (0x0200, 8));

@@ -17,7 +17,7 @@ fn check(frame: &[u8]) -> Option<(&Header, &[u8])> {
     }
     let covered = h.covered_len();
     let sent = u16::from_le_bytes([frame[covered], frame[covered + 1]]);
-    if crc::osc_crc(&frame[..covered]) != sent {
+    if crc::checksum(&frame[..covered]) != sent {
         return None;
     }
     Some((h, &frame[Header::SIZE..covered]))
