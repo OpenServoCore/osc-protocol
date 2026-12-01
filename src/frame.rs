@@ -199,19 +199,19 @@ impl<'a> EnumReq<'a> {
             prefix: args.sub(1, n)?,
         })
     }
-}
 
-/// Does `uid` begin with the `prefix_len`-bit prefix? The prefix is an
-/// LSB-first bit stream - bit `k` is `uid[k/8] >> (k%8) & 1`, the order the
-/// UART itself shifts bits onto the wire. `prefix` holds the bytes
-/// [`EnumReq::parse`] admits; bits past `prefix_len` compare nothing.
-pub fn uid_prefix_matches(uid: &[u8; wire::UID_LEN], prefix_len: u8, prefix: FrameBytes) -> bool {
-    let mut left = prefix_len;
-    uid.iter().zip(prefix.bytes()).all(|(&u, p)| {
-        let mask = if left >= 8 { 0xFF } else { (1u8 << left) - 1 };
-        left = left.saturating_sub(8);
-        (u ^ p) & mask == 0
-    })
+    /// True when `uid` begins with the prefix. The prefix is a stream of
+    /// bits, least significant first: bit `k` is `uid[k / 8] >> (k % 8) & 1`,
+    /// the order a UART sends them in. Bits past `prefix_len` are not
+    /// compared.
+    pub fn matches(&self, uid: &[u8; wire::UID_LEN]) -> bool {
+        let mut left = self.prefix_len;
+        uid.iter().zip(self.prefix.bytes()).all(|(&u, p)| {
+            let mask = if left >= 8 { 0xFF } else { (1u8 << left) - 1 };
+            left = left.saturating_sub(8);
+            (u ^ p) & mask == 0
+        })
+    }
 }
 
 /// MGMT REBOOT args: `mode(1)`, then for the bootloader the `baud(1)` index
@@ -460,7 +460,10 @@ mod tests {
         uid[0] = 0b1010_0101;
         uid[1] = 0xFF;
         uid[15] = 0x80;
-        let m = |len: u8, prefix: &[u8]| uid_prefix_matches(&uid, len, fb(prefix));
+        let m = |prefix_len: u8, prefix: &[u8]| {
+            let prefix = fb(prefix);
+            EnumReq { prefix_len, prefix }.matches(&uid)
+        };
         // Length 0 matches everything.
         assert!(m(0, &[]));
         // Bit 0 is the LSB of byte 0 (LSB-first stream).
@@ -483,16 +486,16 @@ mod tests {
         assert!(!m(128, &p));
         // 128 bits: exact match, whole or split at the ring seam.
         assert!(m(128, &uid));
-        assert!(uid_prefix_matches(
-            &uid,
-            128,
-            FrameBytes::new(&uid[..7], &uid[7..])
-        ));
-        assert!(!uid_prefix_matches(
-            &uid,
-            128,
-            FrameBytes::new(&p[..7], &p[7..])
-        ));
+        let whole = EnumReq {
+            prefix_len: 128,
+            prefix: FrameBytes::new(&uid[..7], &uid[7..]),
+        };
+        assert!(whole.matches(&uid));
+        let other = EnumReq {
+            prefix_len: 128,
+            prefix: FrameBytes::new(&p[..7], &p[7..]),
+        };
+        assert!(!other.matches(&uid));
     }
 
     #[test]
