@@ -1,12 +1,20 @@
 # osc-protocol
 
-osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. It has the frame layout, a payload builder and a parser for every instruction, the osc-CRC-16 and the TEL stream frames. It has no dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
-
-The crate only covers the parts of the protocol that every device on the bus shares. The baud rates a device offers, the layout of its register table and its limits, like the longest TEL row, are up to each device, and the code that uses the crate defines them.
+osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. The crate describes those frames. It has no dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
 
 It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
-## Usage
+What it has:
+
+- The frame layout, with the header checks and the length math.
+- A payload builder and a parser for every instruction: PING, READ, WRITE, COMMIT, the group forms GREAD and GWRITE, and the MGMT sub-ops.
+- A buffer to build a frame in, and a view that reads a frame in place from a ring buffer, even when it wraps at the end.
+- The osc-CRC-16, in software or from a chip's CRC unit.
+- The TEL stream frames, which a servo sends on its own.
+
+The crate only covers the parts of the protocol that every device on the bus shares. The baud rates a device offers, the layout of its register table and its limits are up to each device, and the code that uses the crate defines them.
+
+## Getting started
 
 The crate is not on crates.io yet, so add it as a git dependency:
 
@@ -15,15 +23,15 @@ The crate is not on crates.io yet, so add it as a git dependency:
 osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol" }
 ```
 
-The crate has no feature flags.
+It builds on stable Rust 1.92 or newer and has no feature flags.
 
 ## Example
 
 A host builds a READ of 8 bytes at address `0x0200` from servo 3, and the servo parses it back.
 
 ```rust
-use osc_protocol::frame::{Header, ReadReq};
 use osc_protocol::buf::FrameBuf;
+use osc_protocol::frame::{Header, ReadReq};
 use osc_protocol::wire::{Id, Inst, Opcode};
 use osc_protocol::{FrameBytes, build, crc};
 
@@ -39,6 +47,7 @@ assert_eq!(
 // The servo checks the header and the CRC, then parses the payload.
 let h = Header::from_bytes(frame[..Header::SIZE].try_into().unwrap());
 assert_eq!(h.validate(), Ok(()));
+assert_eq!(h.inst.opcode(), Some(Opcode::Read));
 let covered = h.covered_len();
 let sent = u16::from_le_bytes([frame[covered], frame[covered + 1]]);
 assert_eq!(crc::checksum(&frame[..covered]), sent);
@@ -46,37 +55,47 @@ let req = ReadReq::parse(FrameBytes::from(&frame[Header::SIZE..covered])).unwrap
 assert_eq!((req.addr, req.count), (0x0200, 8));
 ```
 
-The `examples` folder has a READ with the servo's reply and a group read. Run them with `cargo run --example read` and `cargo run --example group_read`.
+The `examples` folder has two programs that run on a desktop computer:
 
-## Design choices
+| Example | What it shows | Run it with |
+|---------|---------------|-------------|
+| `read` | A host sends a READ, a servo answers it or refuses it, and the host checks the reply. | `cargo run --example read` |
+| `group_read` | One GREAD for several servos in both forms, and how each servo finds its turn to answer. | `cargo run --example group_read` |
 
-The crate is made for small microcontrollers on a bus that runs at up to 3 Mbaud, so it keeps the work per frame small. A receiver parses a frame in place in its receive buffer, and the parsers borrow the bytes instead of copying them. A frame that wraps at the end of a ring buffer is read as two slices through `FrameBytes`, so it never has to be copied into one piece first. The parsers keep no state between frames, and nothing allocates. `Unsealed::seal` computes the CRC in software. A chip with a CRC unit calls `Unsealed::set_crc` with its own result, and `crc::bitrev16` converts the result of a unit that works LSB-first.
+## Concepts
 
-Nothing in the crate takes a lock or waits. Every function runs to completion on the bytes it is given, so any of it can be called from an interrupt handler.
+The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the same text as one page with links to every item.
 
-Where the types can hold a rule, they do. `Opcode`, `ResultCode` and `MgmtOp` are enums, so they cannot hold a value the protocol does not define, and their `from_*` functions return `None` for any other byte. `frame::RebootReq` takes the device's own rate type, so `RebootReq::parse` returns `None` for a rate index the device does not have. Every payload parser returns `None` for a payload of the wrong shape, and the builders return a `build::Error` when the payload does not fit the buffer or the 252-byte limit. A `FrameBuf` smaller than 6 bytes does not compile.
-
-Where a rule cannot be put in the types, the crate takes speed and flexibility over a runtime check. Then there is a rule the caller has to follow. These are the main ones:
-
-- The caller checks the header with `Header::validate` and the CRC before parsing the payload, because the payload parsers only check its shape.
-- `Header::payload_len` and `wire::payload_len` must only be called on a `LEN` of 3 or more, because they subtract 3 without a check.
-- An `Id` from an untrusted byte must be made with `Id::try_unicast` or checked with `Id::is_valid`, because `Id::new` takes any byte.
-- `FrameBuf::frame` returns a frame only after `FrameBuf::finish`, because it reads `LEN` back from the buffer.
-
-The crate docs have the full list under "Design choices".
-
-## The spec
-
-The protocol is described in the [osc-native protocol spec](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/osc-native-protocol.md).
-
-## Toolchain
-
-It builds on stable Rust 1.92 or newer.
+| Topic | What it covers |
+|-------|----------------|
+| [Overview](docs/overview.md) | What the crate covers and what it leaves to the device, and the modules. |
+| [The frame](docs/frame.md) | The bytes of a frame, from the break to the CRC. |
+| [Building and parsing](docs/usage.md) | A status reply, a group write with its errors, and a CRC from a hardware unit. |
+| [Design choices](docs/design.md) | What the types refuse, and every rule the caller has to follow where the crate takes speed over a check. |
+| [The osc-native protocol spec](docs/osc-native-protocol.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
 
 ## Status
 
-This is pre-1.0 and the API will still change.
+The crate is pre-1.0 and its API can still change. [CHANGELOG.md](CHANGELOG.md) lists what each release has.
+
+## Contributing
+
+Bug reports and pull requests are welcome on [GitHub](https://github.com/OpenServoCore/osc-protocol). CI runs these on every pull request, and they can be run locally first:
+
+```sh
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo test --release
+RUSTDOCFLAGS="-D warnings -W missing_docs" cargo doc --no-deps
+```
+
+- CI also runs the tests on Rust 1.92 and under Miri (`cargo +nightly miri test`), and builds for `riscv32imc-unknown-none-elf` and `thumbv6m-none-eabi`.
+- Docs are written in the third person and the present tense.
+- A commit subject is `area: lowercase imperative`, like `frame: reject a short header`.
 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless stated otherwise, any contribution submitted for inclusion in this work is licensed as above, without any additional terms or conditions.
