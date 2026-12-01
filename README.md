@@ -59,7 +59,6 @@ Where the types can hold a rule, they do. `Opcode`, `ResultCode` and `MgmtOp` ar
 
 Where a rule cannot be put in the types, the crate takes speed and flexibility over a runtime check. Then there is a rule the caller has to follow. These are the main ones:
 
-- `Header::from_anchor` is `unsafe`, and the pointer the caller gives it must point to 4 readable bytes that stay valid for the chosen lifetime.
 - The caller checks the header with `Header::validate` and the CRC before parsing the payload, because the payload parsers only check its shape.
 - `Header::payload_len` and `wire::payload_len` must only be called on a `LEN` of 3 or more, because they subtract 3 without a check.
 - An `Id` from an untrusted byte must be made with `Id::try_unicast` or checked with `Id::is_valid`, because `Id::new` takes any byte.

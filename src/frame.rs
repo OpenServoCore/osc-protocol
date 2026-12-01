@@ -19,8 +19,7 @@ pub enum FrameError {
 
 /// The four fixed bytes at a frame anchor: the break's `0x00` ring byte, then
 /// `ID`, `LEN`, `INST`. All fields are `u8`-transparent, so the struct
-/// is four bytes at alignment 1 and any bit pattern is a valid `Header` - that
-/// is what makes the pointer casts below sound.
+/// is four bytes at alignment 1 and any bit pattern is a valid `Header`.
 #[repr(C)]
 pub struct Header {
     /// The break's `0x00` byte, or the alignment byte in a send buffer.
@@ -33,6 +32,9 @@ pub struct Header {
     pub inst: Inst,
 }
 
+// `Header::from_bytes` casts a `[u8; 4]` to a `Header`.
+const _: () = assert!(size_of::<Header>() == Header::SIZE && align_of::<Header>() == 1);
+
 impl Header {
     /// Bytes in a header, the anchor byte included.
     pub const SIZE: usize = 4;
@@ -40,23 +42,9 @@ impl Header {
     /// The header over the first four bytes of a frame.
     #[inline]
     pub fn from_bytes(b: &[u8; 4]) -> &Header {
-        // SAFETY: `Header` is four repr(transparent) u8 newtypes (size 4,
-        // align 1); every 4-byte pattern is a valid `Header`, and the borrow's
-        // lifetime is tied to `b`.
+        // SAFETY: `Header` is 4 bytes at alignment 1 (asserted below) and
+        // every bit pattern is a valid one. The borrow lives as long as `b`.
         unsafe { &*(b.as_ptr() as *const Header) }
-    }
-
-    /// The header at a raw anchor pointer, for a receiver that reads frames
-    /// in place in its ring buffer.
-    ///
-    /// # Safety
-    /// `p` must point to 4 readable bytes. The caller picks the lifetime `'a`
-    /// and must keep the ring memory valid for it.
-    #[inline]
-    pub unsafe fn from_anchor<'a>(p: *const u8) -> &'a Header {
-        // SAFETY: caller guarantees 4 readable bytes at `p`; `Header` is 4
-        // u8-transparent fields (align 1), valid for any bit pattern.
-        unsafe { &*(p as *const Header) }
     }
 
     /// `LEN` must cover INST + CRC (>= 3), `ID` addressable, and - for

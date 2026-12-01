@@ -154,8 +154,6 @@
 //! flexibility over a runtime check. These are the rules the caller has to
 //! follow:
 //!
-//! - `Header::from_anchor` is `unsafe`, and the pointer the caller gives it
-//!   must point to 4 readable bytes that stay valid for the chosen lifetime.
 //! - `Header::validate` does not look at the anchor byte, so the caller reads a
 //!   header only at the byte where its receiver saw a break.
 //! - The caller checks the header with `Header::validate` and the CRC before
