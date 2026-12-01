@@ -4,6 +4,8 @@ osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus pro
 
 It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
+osc-native is made for servos on small, cheap microcontrollers. A frame starts with a UART break and has 5 bytes of overhead, so a receiver needs no sync search and no byte stuffing, and a servo can prepare its reply while the instruction is still arriving. The [specification](docs/specification.md) holds the rules a device follows, and the [rationale](docs/rationale.md) gives the reasons behind them.
+
 What it has:
 
 - The frame layout, with the header checks and the length math.
@@ -73,6 +75,7 @@ The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the
 | [Building and parsing](docs/usage.md) | A status reply, a group write with its errors, and a CRC from a hardware unit. |
 | [Design choices](docs/design.md) | What the types refuse, and every rule the caller has to follow where the crate takes speed over a check. |
 | [The osc-native specification](docs/specification.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
+| [The rationale](docs/rationale.md) | Why the protocol is built the way it is. Not normative. |
 
 ## Status
 
