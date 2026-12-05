@@ -21,6 +21,7 @@ use crate::wire::{self, Id, MgmtOp};
 
 /// Why a builder refused.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum Error {
     /// The payload does not fit the buffer or the 252-byte limit.
@@ -307,7 +308,9 @@ pub fn mgmt_cal(dst: &mut [u8], gap_us: u16, gaps: u8) -> Result<usize, Error> {
 mod tests {
     use super::*;
     use crate::bytes::FrameBytes;
-    use crate::frame::{AssignReq, CalReq, EnumReq, MgmtReq, ProfileReq, ReadReq, WriteReq};
+    use crate::frame::{
+        AssignReq, CalReq, EnumReq, MgmtReq, PayloadError, ProfileReq, ReadReq, WriteReq,
+    };
     use crate::group;
 
     /// A device's own rate type, as a `mgmt_reboot` caller would have one.
@@ -404,7 +407,10 @@ mod tests {
         // No ID is an argument error, whatever the room.
         assert_eq!(gread_uniform(&mut b, 0x0084, 8, &[]), Err(Error::Empty));
         assert_eq!(gread_uniform(&mut [], 0x0084, 8, &[]), Err(Error::Empty));
-        assert_eq!(group::GreadUniform::parse(fb(&b[..4])), None);
+        assert_eq!(
+            group::GreadUniform::parse(fb(&b[..4])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
@@ -519,7 +525,10 @@ mod tests {
             GwriteUniformBuilder::new(&mut b, 0, 0).err(),
             Some(Error::BadArg)
         );
-        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 0, 1, 2])), None);
+        assert_eq!(
+            group::GwriteUniform::parse(fb(&[0, 0, 0, 1, 2])),
+            Err(PayloadError::Malformed)
+        );
         // No room for the head.
         assert_eq!(
             GwriteUniformBuilder::new(&mut b[..2], 0, 4).err(),
@@ -528,10 +537,16 @@ mod tests {
         // Data that is not `count` bytes.
         let mut w = GwriteUniformBuilder::new(&mut b, 0, 4).unwrap();
         assert_eq!(w.push(Id::new(1), &[1, 2]), Err(Error::WrongLen));
-        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 4, 1, 1, 2])), None);
+        assert_eq!(
+            group::GwriteUniform::parse(fb(&[0, 0, 4, 1, 1, 2])),
+            Err(PayloadError::Malformed)
+        );
         // A head with no entry.
         assert_eq!(w.finish(), Err(Error::Empty));
-        assert_eq!(group::GwriteUniform::parse(fb(&[0, 0, 4])), None);
+        assert_eq!(
+            group::GwriteUniform::parse(fb(&[0, 0, 4])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
@@ -675,7 +690,7 @@ mod tests {
             let n = mgmt_reboot(&mut b, r).unwrap();
             let m = MgmtReq::parse(fb(&b[..n])).unwrap();
             assert_eq!(m.op, MgmtOp::Reboot);
-            assert_eq!(RebootReq::parse(m.args), Some(r));
+            assert_eq!(RebootReq::parse(m.args), Ok(r));
         }
         exact_fit(2, |d| mgmt_reboot(d, RebootReq::<Rate>::App));
         exact_fit(3, |d| mgmt_reboot(d, RebootReq::Bootloader(Rate::Slow)));

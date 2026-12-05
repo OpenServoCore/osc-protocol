@@ -6,10 +6,11 @@ Nothing in the crate takes a lock or waits. Every function runs to completion on
 
 Where the types can hold a rule, they do.
 
-- [`wire::Opcode`], [`wire::ResultCode`] and [`wire::MgmtOp`] are enums, so they cannot hold a value the protocol does not define. Their `from_*` functions return `None` for any other byte.
-- [`frame::RebootReq`] takes the device's own rate type, so `RebootReq::parse` returns `None` for a rate index the device does not have.
-- Every payload parser returns `None` for a payload of the wrong shape.
-- Every builder returns a [`build::Error`] when it refuses, and a `Result` that is dropped is a compiler warning.
+- [`wire::Opcode`], [`wire::ResultCode`] and [`wire::MgmtOp`] are enums, so they cannot hold a value the protocol does not define. Their `from_*` functions return a [`wire::Error`] for any other byte.
+- [`frame::RebootReq`] takes the device's own rate type, so `RebootReq::parse` returns an error for a rate index the device does not have.
+- Every payload parser returns a [`frame::PayloadError`] for a payload of the wrong shape, and a [`FrameBytes`] accessor returns a [`bytes::Error`] for an offset past the end.
+- Every builder returns a [`build::Error`] when it refuses.
+- A `Result` that is dropped is a compiler warning.
 - [`buf::FrameBuf::finish`] checks the payload length, and the CRC can only be set on what it returns.
 - A `FrameBuf` smaller than 6 bytes does not build.
 - [`wire::Inst::instruction`] keeps the reserved flag bit at 0.

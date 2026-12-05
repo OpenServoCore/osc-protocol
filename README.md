@@ -1,6 +1,6 @@
 # osc-protocol
 
-osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. The crate describes those frames. It has no dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
+osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. The crate describes those frames. It has no required dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
 
 It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
@@ -25,7 +25,16 @@ The crate is not on crates.io yet, so add it as a git dependency:
 osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol" }
 ```
 
-It builds on stable Rust 1.92 or newer and has no feature flags.
+It builds on stable Rust 1.92 or newer.
+
+## Feature flags
+
+Both features are off by default.
+
+| Feature | What it turns on |
+|---|---|
+| `defmt` | `defmt::Format` for the error types, `FrameBytes` and the parsed frame types. |
+| `dma-buffers` | `FrameBytes::from` for a `Region` of bytes from a ring of the [`dma-buffers`](https://github.com/OpenServoCore/dma-buffers) crate. |
 
 ## Example
 
@@ -56,6 +65,8 @@ assert_eq!(crc::checksum(&frame[..covered]), sent);
 let req = ReadReq::parse(FrameBytes::from(&frame[Header::SIZE..covered])).unwrap();
 assert_eq!((req.addr, req.count), (0x0200, 8));
 ```
+
+The parsers read a frame through a `FrameBytes`, which holds the frame's bytes as a head slice and a tail slice. A receiver with one contiguous buffer converts a `&[u8]` with `FrameBytes::from`, as in the example. A receiver that keeps frames in a ring gives the frame's head and tail to `FrameBytes::new`, so a frame that wraps at the end of the ring is not copied. For a `VecDeque` that holds the frame, the two slices come from `VecDeque::as_slices`. For a DMA ring of the `dma-buffers` crate, they come from `Region::segments`, and with the `dma-buffers` feature `FrameBytes::from` takes the `Region` itself.
 
 The `examples` folder has two programs that run on a desktop computer:
 
@@ -90,7 +101,7 @@ cargo test --release
 RUSTDOCFLAGS="-D warnings -W missing_docs" cargo doc --no-deps
 ```
 
-- CI also runs the tests on Rust 1.92 and under Miri (`cargo +nightly miri test`), and builds for `riscv32imc-unknown-none-elf` and `thumbv6m-none-eabi`.
+- CI also runs clippy with each feature, the tests on Rust 1.92 and under Miri (`cargo +nightly miri test`), and clippy and a build for `riscv32imc-unknown-none-elf` and `thumbv6m-none-eabi`.
 - Docs are written in the third person and the present tense.
 - A commit subject is `area: lowercase imperative`, like `frame: reject a short header`.
 

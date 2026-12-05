@@ -3,12 +3,13 @@
 
 use core::fmt;
 
-use crate::bytes::FrameBytes;
+use crate::bytes::{self, FrameBytes};
 use crate::wire::{self, Id, Inst, MgmtOp};
 
 /// Why a header is refused. A frame with such a header is dropped and gets
 /// no reply.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum FrameError {
     /// `LEN` is below 3, too short for `INST` and the CRC.
@@ -31,11 +32,49 @@ impl fmt::Display for FrameError {
 
 impl core::error::Error for FrameError {}
 
+/// Why a payload parser refuses. The parsers of this module, of
+/// [`group`](crate::group) and of [`tel`](crate::tel) return it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+pub enum PayloadError {
+    /// The length or a field of the payload does not fit the layout its
+    /// instruction or status defines.
+    Malformed,
+}
+
+impl fmt::Display for PayloadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PayloadError::Malformed => "the payload does not fit the layout of its frame",
+        })
+    }
+}
+
+impl core::error::Error for PayloadError {}
+
+/// A read past the end of a payload means the payload is too short.
+impl From<bytes::Error> for PayloadError {
+    #[inline]
+    fn from(_: bytes::Error) -> Self {
+        PayloadError::Malformed
+    }
+}
+
+/// A byte that is not a wire value means the payload is malformed.
+impl From<wire::Error> for PayloadError {
+    #[inline]
+    fn from(_: wire::Error) -> Self {
+        PayloadError::Malformed
+    }
+}
+
 /// The four fixed bytes at a frame anchor: the break's `0x00` ring byte, then
 /// `ID`, `LEN`, `INST`. All fields are `u8`-transparent, so the struct
 /// is four bytes at alignment 1 and any bit pattern is a valid `Header`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Header {
     /// The anchor byte: the break's `0x00` in a receive buffer, and
     /// [`wire::ANCHOR_BYTE`] in a send buffer.
@@ -102,6 +141,7 @@ impl Header {
 
 /// READ / GREAD span request: `addr(2) count(2)` little-endian.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ReadReq {
     /// First table address.
     pub addr: u16,
@@ -110,13 +150,17 @@ pub struct ReadReq {
 }
 
 impl ReadReq {
-    /// `None` unless the payload is exactly 4 bytes.
+    /// The request in a READ or GREAD payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] unless the payload is exactly 4 bytes.
     #[inline]
-    pub fn parse(payload: FrameBytes) -> Option<ReadReq> {
+    pub fn parse(payload: FrameBytes) -> Result<ReadReq, PayloadError> {
         if payload.len() != 4 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(ReadReq {
+        Ok(ReadReq {
             addr: payload.u16_le_at(0)?,
             count: payload.u16_le_at(2)?,
         })
@@ -126,26 +170,32 @@ impl ReadReq {
 /// READ+PROFILE request: `slot(1)`, a profile slot in place of an address
 /// and a count.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ProfileReq {
     /// The profile slot to read.
     pub slot: u8,
 }
 
 impl ProfileReq {
-    /// `None` unless the payload is exactly 1 byte.
+    /// The request in a READ+PROFILE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] unless the payload is exactly 1 byte.
     #[inline]
-    pub fn parse(payload: FrameBytes) -> Option<ProfileReq> {
+    pub fn parse(payload: FrameBytes) -> Result<ProfileReq, PayloadError> {
         if payload.len() != 1 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(ProfileReq {
-            slot: payload.u8_at(0)?,
+        Ok(ProfileReq {
+            slot: payload.get(0)?,
         })
     }
 }
 
 /// WRITE request: `addr(2)` little-endian, then the data bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct WriteReq<'a> {
     /// First table address.
     pub addr: u16,
@@ -154,17 +204,28 @@ pub struct WriteReq<'a> {
 }
 
 impl<'a> WriteReq<'a> {
-    /// `None` when the payload is shorter than the address.
+    /// The request in a WRITE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] when the payload is shorter than the address.
     #[inline]
-    pub fn parse(payload: FrameBytes<'a>) -> Option<WriteReq<'a>> {
+    pub fn parse(payload: FrameBytes<'a>) -> Result<WriteReq<'a>, PayloadError> {
         let addr = payload.u16_le_at(0)?;
-        let data = payload.sub(2, payload.len().checked_sub(2)?)?;
-        Some(WriteReq { addr, data })
+        let data = payload.sub(
+            2,
+            payload
+                .len()
+                .checked_sub(2)
+                .ok_or(PayloadError::Malformed)?,
+        )?;
+        Ok(WriteReq { addr, data })
     }
 }
 
 /// MGMT request: sub-op byte, then its args.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct MgmtReq<'a> {
     /// The sub-op.
     pub op: MgmtOp,
@@ -173,18 +234,29 @@ pub struct MgmtReq<'a> {
 }
 
 impl<'a> MgmtReq<'a> {
-    /// `None` for an empty payload or an unknown sub-op.
+    /// The sub-op and the args of a MGMT payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for an empty payload or an unknown sub-op.
     #[inline]
-    pub fn parse(payload: FrameBytes<'a>) -> Option<MgmtReq<'a>> {
-        let op = MgmtOp::from_byte(payload.u8_at(0)?)?;
-        let args = payload.sub(1, payload.len().checked_sub(1)?)?;
-        Some(MgmtReq { op, args })
+    pub fn parse(payload: FrameBytes<'a>) -> Result<MgmtReq<'a>, PayloadError> {
+        let op = MgmtOp::from_byte(payload.get(0)?)?;
+        let args = payload.sub(
+            1,
+            payload
+                .len()
+                .checked_sub(1)
+                .ok_or(PayloadError::Malformed)?,
+        )?;
+        Ok(MgmtReq { op, args })
     }
 }
 
 /// MGMT ENUM args: `prefix_len(1)` in bits (0..=128), then the
 /// `ceil(prefix_len/8)`-byte prefix, borrowed from the frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EnumReq<'a> {
     /// Prefix length in bits.
     pub prefix_len: u8,
@@ -196,19 +268,24 @@ impl<'a> EnumReq<'a> {
     /// The longest prefix, a whole UID.
     pub const MAX_PREFIX_BITS: u8 = (wire::UID_LEN * 8) as u8;
 
-    /// `None` when `prefix_len` is over [`MAX_PREFIX_BITS`](Self::MAX_PREFIX_BITS)
-    /// or the byte count does not match it.
+    /// The prefix in the args of a MGMT ENUM.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] when `prefix_len` is over
+    /// [`MAX_PREFIX_BITS`](Self::MAX_PREFIX_BITS) or the byte count does not
+    /// match it.
     #[inline]
-    pub fn parse(args: FrameBytes<'a>) -> Option<EnumReq<'a>> {
-        let prefix_len = args.u8_at(0)?;
+    pub fn parse(args: FrameBytes<'a>) -> Result<EnumReq<'a>, PayloadError> {
+        let prefix_len = args.get(0)?;
         if prefix_len > Self::MAX_PREFIX_BITS {
-            return None;
+            return Err(PayloadError::Malformed);
         }
         let n = prefix_len.div_ceil(8) as usize;
         if args.len() != 1 + n {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(EnumReq {
+        Ok(EnumReq {
             prefix_len,
             prefix: args.sub(1, n)?,
         })
@@ -239,6 +316,7 @@ pub const REBOOT_MODE_BOOTLOADER: u8 = 1;
 /// The device defines the rate indexes. `B` is its own rate type, and the
 /// default `u8` takes any index as it is.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum RebootReq<B = u8> {
     /// Restart into the application.
     App,
@@ -247,16 +325,20 @@ pub enum RebootReq<B = u8> {
 }
 
 impl<B: TryFrom<u8>> RebootReq<B> {
-    /// `None` for an unknown mode, a baud index `B` does not take, or the
-    /// wrong length.
+    /// The mode and the rate in the args of a MGMT REBOOT.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for an unknown mode, a baud index `B` does
+    /// not take, or the wrong length.
     #[inline]
-    pub fn parse(args: FrameBytes<'_>) -> Option<Self> {
-        match (args.len(), args.u8_at(0)?) {
-            (1, REBOOT_MODE_APP) => Some(RebootReq::App),
-            (2, REBOOT_MODE_BOOTLOADER) => {
-                Some(RebootReq::Bootloader(B::try_from(args.u8_at(1)?).ok()?))
-            }
-            _ => None,
+    pub fn parse(args: FrameBytes<'_>) -> Result<Self, PayloadError> {
+        match (args.len(), args.get(0)?) {
+            (1, REBOOT_MODE_APP) => Ok(RebootReq::App),
+            (2, REBOOT_MODE_BOOTLOADER) => B::try_from(args.get(1)?)
+                .map(RebootReq::Bootloader)
+                .map_err(|_| PayloadError::Malformed),
+            _ => Err(PayloadError::Malformed),
         }
     }
 }
@@ -264,6 +346,7 @@ impl<B: TryFrom<u8>> RebootReq<B> {
 /// MGMT ASSIGN args: `uid(16) new_id(1)`. The UID is borrowed from the
 /// frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct AssignReq<'a> {
     /// The 16-byte UID of the servo to assign.
     pub uid: FrameBytes<'a>,
@@ -272,15 +355,19 @@ pub struct AssignReq<'a> {
 }
 
 impl<'a> AssignReq<'a> {
-    /// `None` unless the args are exactly 17 bytes.
+    /// The UID and the new ID in the args of a MGMT ASSIGN.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] unless the args are exactly 17 bytes.
     #[inline]
-    pub fn parse(args: FrameBytes<'a>) -> Option<AssignReq<'a>> {
+    pub fn parse(args: FrameBytes<'a>) -> Result<AssignReq<'a>, PayloadError> {
         if args.len() != wire::UID_LEN + 1 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(AssignReq {
+        Ok(AssignReq {
             uid: args.sub(0, wire::UID_LEN)?,
-            new_id: Id::new(args.u8_at(wire::UID_LEN)?),
+            new_id: Id::new(args.get(wire::UID_LEN)?),
         })
     }
 }
@@ -289,6 +376,7 @@ impl<'a> AssignReq<'a> {
 /// frame with `gaps + 1` breaks that are `gap_us` microseconds apart, and the
 /// servo calibrates its clock against them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CalReq {
     /// Spacing between the breaks, microseconds.
     pub gap_us: u16,
@@ -297,18 +385,23 @@ pub struct CalReq {
 }
 
 impl CalReq {
-    /// `None` for the wrong length or a zero in either field.
+    /// The train in the args of a MGMT CAL.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for the wrong length or a zero in either
+    /// field.
     #[inline]
-    pub fn parse(args: FrameBytes) -> Option<CalReq> {
+    pub fn parse(args: FrameBytes) -> Result<CalReq, PayloadError> {
         if args.len() != 3 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
         let gap_us = args.u16_le_at(0)?;
-        let gaps = args.u8_at(2)?;
+        let gaps = args.get(2)?;
         if gap_us == 0 || gaps == 0 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(CalReq { gap_us, gaps })
+        Ok(CalReq { gap_us, gaps })
     }
 }
 
@@ -400,27 +493,33 @@ mod tests {
     fn read_req_parse() {
         assert_eq!(
             ReadReq::parse(fb(&[0x00, 0x02, 0x08, 0x00])),
-            Some(ReadReq {
+            Ok(ReadReq {
                 addr: 0x0200,
                 count: 8
             })
         );
-        assert_eq!(ReadReq::parse(fb(&[0x00, 0x02, 0x08])), None);
-        assert_eq!(ReadReq::parse(fb(&[0, 0, 0, 0, 0])), None);
+        assert_eq!(
+            ReadReq::parse(fb(&[0x00, 0x02, 0x08])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            ReadReq::parse(fb(&[0, 0, 0, 0, 0])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
     fn profile_req_parse() {
-        assert_eq!(ProfileReq::parse(fb(&[2])), Some(ProfileReq { slot: 2 }));
-        assert_eq!(ProfileReq::parse(fb(&[])), None);
-        assert_eq!(ProfileReq::parse(fb(&[2, 0])), None);
+        assert_eq!(ProfileReq::parse(fb(&[2])), Ok(ProfileReq { slot: 2 }));
+        assert_eq!(ProfileReq::parse(fb(&[])), Err(PayloadError::Malformed));
+        assert_eq!(ProfileReq::parse(fb(&[2, 0])), Err(PayloadError::Malformed));
     }
 
     #[test]
     fn write_req_parse() {
         assert_eq!(
             WriteReq::parse(fb(&[0x80, 0x01, 0x2C, 0x01])),
-            Some(WriteReq {
+            Ok(WriteReq {
                 addr: 0x0180,
                 data: fb(&[0x2C, 0x01])
             })
@@ -428,25 +527,25 @@ mod tests {
         // Empty data is legal (>= 2 bytes = addr only).
         assert_eq!(
             WriteReq::parse(fb(&[0x00, 0x01])),
-            Some(WriteReq {
+            Ok(WriteReq {
                 addr: 0x0100,
                 data: fb(&[])
             })
         );
-        assert_eq!(WriteReq::parse(fb(&[0x80])), None);
+        assert_eq!(WriteReq::parse(fb(&[0x80])), Err(PayloadError::Malformed));
     }
 
     #[test]
     fn mgmt_req_parse() {
         assert_eq!(
             MgmtReq::parse(fb(&[0x02, 0xAA])),
-            Some(MgmtReq {
+            Ok(MgmtReq {
                 op: MgmtOp::Assign,
                 args: fb(&[0xAA])
             })
         );
-        assert_eq!(MgmtReq::parse(fb(&[])), None);
-        assert_eq!(MgmtReq::parse(fb(&[0x00])), None);
+        assert_eq!(MgmtReq::parse(fb(&[])), Err(PayloadError::Malformed));
+        assert_eq!(MgmtReq::parse(fb(&[0x00])), Err(PayloadError::Malformed));
     }
 
     #[test]
@@ -454,16 +553,28 @@ mod tests {
         // 400 us gaps, 8 of them: `[0x06, 0x90, 0x01, 0x08]` MGMT payload.
         assert_eq!(
             CalReq::parse(fb(&[0x90, 0x01, 0x08])),
-            Some(CalReq {
+            Ok(CalReq {
                 gap_us: 400,
                 gaps: 8
             })
         );
         // Wrong arg count, zero gap, zero count: no train.
-        assert_eq!(CalReq::parse(fb(&[0x90, 0x01])), None);
-        assert_eq!(CalReq::parse(fb(&[0x90, 0x01, 0x08, 0x00])), None);
-        assert_eq!(CalReq::parse(fb(&[0x00, 0x00, 0x08])), None);
-        assert_eq!(CalReq::parse(fb(&[0x90, 0x01, 0x00])), None);
+        assert_eq!(
+            CalReq::parse(fb(&[0x90, 0x01])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            CalReq::parse(fb(&[0x90, 0x01, 0x08, 0x00])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            CalReq::parse(fb(&[0x00, 0x00, 0x08])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            CalReq::parse(fb(&[0x90, 0x01, 0x00])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
@@ -471,7 +582,7 @@ mod tests {
         // Empty prefix: the tree root, matches every servo.
         assert_eq!(
             EnumReq::parse(fb(&[0])),
-            Some(EnumReq {
+            Ok(EnumReq {
                 prefix_len: 0,
                 prefix: fb(&[])
             })
@@ -494,12 +605,18 @@ mod tests {
         // A prefix_len over 128 bits, with the 17 bytes it would need.
         let mut over = [0u8; 18];
         over[0] = 129;
-        assert_eq!(EnumReq::parse(fb(&over)), None);
-        assert_eq!(EnumReq::parse(fb(&[129])), None);
+        assert_eq!(EnumReq::parse(fb(&over)), Err(PayloadError::Malformed));
+        assert_eq!(EnumReq::parse(fb(&[129])), Err(PayloadError::Malformed));
         // A byte count that does not match prefix_len.
-        assert_eq!(EnumReq::parse(fb(&[10, 0xAB])), None);
-        assert_eq!(EnumReq::parse(fb(&[8, 0xAB, 0xCD])), None);
-        assert_eq!(EnumReq::parse(fb(&[])), None);
+        assert_eq!(
+            EnumReq::parse(fb(&[10, 0xAB])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            EnumReq::parse(fb(&[8, 0xAB, 0xCD])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(EnumReq::parse(fb(&[])), Err(PayloadError::Malformed));
     }
 
     #[test]
@@ -555,23 +672,26 @@ mod tests {
         args[16] = 7;
         assert_eq!(
             AssignReq::parse(fb(&args)),
-            Some(AssignReq {
+            Ok(AssignReq {
                 uid: fb(&args[..16]),
                 new_id: Id::new(7)
             })
         );
         assert_eq!(
             AssignReq::parse(FrameBytes::new(&args[..9], &args[9..])),
-            Some(AssignReq {
+            Ok(AssignReq {
                 uid: fb(&args[..16]),
                 new_id: Id::new(7)
             })
         );
-        assert_eq!(AssignReq::parse(fb(&args[..16])), None);
-        assert_eq!(AssignReq::parse(fb(&[])), None);
+        assert_eq!(
+            AssignReq::parse(fb(&args[..16])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(AssignReq::parse(fb(&[])), Err(PayloadError::Malformed));
         let mut long = [0u8; 18];
         long[..17].copy_from_slice(&args);
-        assert_eq!(AssignReq::parse(fb(&long)), None);
+        assert_eq!(AssignReq::parse(fb(&long)), Err(PayloadError::Malformed));
     }
 
     #[test]
@@ -610,15 +730,19 @@ mod tests {
 
     #[test]
     fn reboot_args_name_the_mode_and_the_bootloader_rate() {
-        assert_eq!(RebootReq::<Rate>::parse(fb(&[0])), Some(RebootReq::App));
+        assert_eq!(RebootReq::<Rate>::parse(fb(&[0])), Ok(RebootReq::App));
         for (idx, rate) in [Rate::Slow, Rate::Mid, Rate::Fast].into_iter().enumerate() {
             assert_eq!(
                 RebootReq::parse(fb(&[1, idx as u8])),
-                Some(RebootReq::Bootloader(rate))
+                Ok(RebootReq::Bootloader(rate))
             );
         }
         for bad in [&[][..], &[1], &[1, 3], &[0, 0], &[2, 0], &[1, 2, 0]] {
-            assert_eq!(RebootReq::<Rate>::parse(fb(bad)), None, "{bad:?}");
+            assert_eq!(
+                RebootReq::<Rate>::parse(fb(bad)),
+                Err(PayloadError::Malformed),
+                "{bad:?}"
+            );
         }
     }
 
@@ -626,11 +750,15 @@ mod tests {
     fn reboot_with_plain_u8_takes_any_index() {
         assert_eq!(
             RebootReq::<u8>::parse(fb(&[1, 0xFF])),
-            Some(RebootReq::Bootloader(0xFF))
+            Ok(RebootReq::Bootloader(0xFF))
         );
-        assert_eq!(RebootReq::<u8>::parse(fb(&[0])), Some(RebootReq::App));
+        assert_eq!(RebootReq::<u8>::parse(fb(&[0])), Ok(RebootReq::App));
         for bad in [&[][..], &[1], &[0, 0], &[2, 0], &[1, 0, 0]] {
-            assert_eq!(RebootReq::<u8>::parse(fb(bad)), None, "{bad:?}");
+            assert_eq!(
+                RebootReq::<u8>::parse(fb(bad)),
+                Err(PayloadError::Malformed),
+                "{bad:?}"
+            );
         }
     }
 }

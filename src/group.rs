@@ -9,10 +9,12 @@
 //! entry.
 
 use crate::bytes::FrameBytes;
+use crate::frame::PayloadError;
 use crate::wire::Id;
 
 /// A resolved PER_TARGET GREAD entry: one span request for one servo.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadTarget {
     /// The servo.
     pub id: Id,
@@ -24,6 +26,7 @@ pub struct GreadTarget {
 
 /// A resolved PER_TARGET GWRITE entry: one servo's own span and data.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GwriteTarget<'a> {
     /// The servo.
     pub id: Id,
@@ -35,6 +38,7 @@ pub struct GwriteTarget<'a> {
 
 /// A resolved PER_TARGET GREAD+PROFILE entry: one profile slot for one servo.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadProfileTarget {
     /// The servo.
     pub id: Id,
@@ -45,6 +49,7 @@ pub struct GreadProfileTarget {
 /// Uniform GREAD: `addr(2) count(2) id-list(1 each)`. Every listed servo
 /// reads the same span, and the replies follow in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadUniform<'a> {
     /// First table address.
     pub addr: u16,
@@ -54,15 +59,25 @@ pub struct GreadUniform<'a> {
 }
 
 impl<'a> GreadUniform<'a> {
-    /// `None` when the head is short or no ID is listed.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
+    /// The head and the ID list of a uniform GREAD payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] when the head is short or no ID is listed.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
         let addr = payload.u16_le_at(0)?;
         let count = payload.u16_le_at(2)?;
-        let ids = payload.sub(4, payload.len().checked_sub(4)?)?;
+        let ids = payload.sub(
+            4,
+            payload
+                .len()
+                .checked_sub(4)
+                .ok_or(PayloadError::Malformed)?,
+        )?;
         if ids.is_empty() {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(Self { addr, count, ids })
+        Ok(Self { addr, count, ids })
     }
 
     /// The listed IDs in order.
@@ -81,17 +96,23 @@ impl<'a> GreadUniform<'a> {
 
 /// PER_TARGET GREAD: `[id(1) addr(2) count(2)]x`, entries of 5 bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadPerTarget<'a> {
     entries: FrameBytes<'a>,
 }
 
 impl<'a> GreadPerTarget<'a> {
-    /// `None` for an empty payload or one that is not whole entries.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
+    /// The entries of a PER_TARGET GREAD payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for an empty payload or one that is not
+    /// whole entries.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
         if payload.is_empty() || !payload.len().is_multiple_of(5) {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(Self { entries: payload })
+        Ok(Self { entries: payload })
     }
 
     /// The entries in order.
@@ -122,10 +143,10 @@ impl Iterator for GreadPerTargetIter<'_> {
         if self.rest.len() < 5 {
             return None;
         }
-        let id = self.rest.u8_at(0)?;
-        let addr = self.rest.u16_le_at(1)?;
-        let count = self.rest.u16_le_at(3)?;
-        self.rest = self.rest.sub(5, self.rest.len() - 5)?;
+        let id = self.rest.get(0).ok()?;
+        let addr = self.rest.u16_le_at(1).ok()?;
+        let count = self.rest.u16_le_at(3).ok()?;
+        self.rest = self.rest.sub(5, self.rest.len() - 5).ok()?;
         Some(GreadTarget {
             id: Id::new(id),
             addr,
@@ -137,6 +158,7 @@ impl Iterator for GreadPerTargetIter<'_> {
 /// Uniform GREAD+PROFILE: `slot(1) id-list(1 each)`. Every listed servo
 /// reads the same profile slot, and the replies follow in list order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadProfileUniform<'a> {
     /// The profile slot every servo reads.
     pub slot: u8,
@@ -144,14 +166,25 @@ pub struct GreadProfileUniform<'a> {
 }
 
 impl<'a> GreadProfileUniform<'a> {
-    /// `None` when the slot byte is missing or no ID is listed.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
-        let slot = payload.u8_at(0)?;
-        let ids = payload.sub(1, payload.len().checked_sub(1)?)?;
+    /// The slot and the ID list of a uniform GREAD+PROFILE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] when the slot byte is missing or no ID is
+    /// listed.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
+        let slot = payload.get(0)?;
+        let ids = payload.sub(
+            1,
+            payload
+                .len()
+                .checked_sub(1)
+                .ok_or(PayloadError::Malformed)?,
+        )?;
         if ids.is_empty() {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(Self { slot, ids })
+        Ok(Self { slot, ids })
     }
 
     /// The listed IDs in order.
@@ -170,17 +203,23 @@ impl<'a> GreadProfileUniform<'a> {
 
 /// PER_TARGET GREAD+PROFILE: `[id(1) slot(1)]x`, entries of 2 bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GreadProfilePerTarget<'a> {
     entries: FrameBytes<'a>,
 }
 
 impl<'a> GreadProfilePerTarget<'a> {
-    /// `None` for an empty payload or one that is not whole entries.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
+    /// The entries of a PER_TARGET GREAD+PROFILE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for an empty payload or one that is not
+    /// whole entries.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
         if payload.is_empty() || !payload.len().is_multiple_of(2) {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(Self { entries: payload })
+        Ok(Self { entries: payload })
     }
 
     /// The entries in order.
@@ -211,9 +250,9 @@ impl Iterator for GreadProfilePerTargetIter<'_> {
         if self.rest.len() < 2 {
             return None;
         }
-        let id = self.rest.u8_at(0)?;
-        let slot = self.rest.u8_at(1)?;
-        self.rest = self.rest.sub(2, self.rest.len() - 2)?;
+        let id = self.rest.get(0).ok()?;
+        let slot = self.rest.get(1).ok()?;
+        self.rest = self.rest.sub(2, self.rest.len() - 2).ok()?;
         Some(GreadProfileTarget {
             id: Id::new(id),
             slot,
@@ -224,6 +263,7 @@ impl Iterator for GreadProfilePerTargetIter<'_> {
 /// Uniform GWRITE: `addr(2) count(1) [id(1) data(count)]x`. Every entry has
 /// `count` data bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GwriteUniform<'a> {
     /// First table address.
     pub addr: u16,
@@ -233,29 +273,40 @@ pub struct GwriteUniform<'a> {
 }
 
 impl<'a> GwriteUniform<'a> {
-    /// `None` for a short head, a zero `count`, no entry, or a ragged tail.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
+    /// The head and the entries of a uniform GWRITE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for a short head, a zero `count`, no entry,
+    /// or a ragged tail.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
         let addr = payload.u16_le_at(0)?;
-        let count = payload.u8_at(2)?;
+        let count = payload.get(2)?;
         if count == 0 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        let entries = payload.sub(3, payload.len().checked_sub(3)?)?;
+        let entries = payload.sub(
+            3,
+            payload
+                .len()
+                .checked_sub(3)
+                .ok_or(PayloadError::Malformed)?,
+        )?;
         let stride = 1 + count as usize;
         // A ragged tail is found by walking in stride steps, because a small
         // chip may have no divide instruction. A payload is at most 252
         // bytes, so the walk is short.
         let mut rem = entries.len();
         if rem == 0 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
         while rem >= stride {
             rem -= stride;
         }
         if rem != 0 {
-            return None;
+            return Err(PayloadError::Malformed);
         }
-        Some(Self {
+        Ok(Self {
             addr,
             count,
             entries,
@@ -290,9 +341,12 @@ impl<'a> Iterator for GwriteUniformIter<'a> {
         if self.rest.len() < self.stride {
             return None;
         }
-        let id = self.rest.u8_at(0)?;
-        let data = self.rest.sub(1, self.stride - 1)?;
-        self.rest = self.rest.sub(self.stride, self.rest.len() - self.stride)?;
+        let id = self.rest.get(0).ok()?;
+        let data = self.rest.sub(1, self.stride - 1).ok()?;
+        self.rest = self
+            .rest
+            .sub(self.stride, self.rest.len() - self.stride)
+            .ok()?;
         Some((Id::new(id), data))
     }
 }
@@ -300,23 +354,34 @@ impl<'a> Iterator for GwriteUniformIter<'a> {
 /// PER_TARGET GWRITE: `[id(1) addr(2) count(1) data(count)]x`. Each entry
 /// has its own address and its own `count`, which may be 0.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct GwritePerTarget<'a> {
     entries: FrameBytes<'a>,
 }
 
 impl<'a> GwritePerTarget<'a> {
-    /// `None` for an empty payload or an entry that runs past the end.
-    pub fn parse(payload: FrameBytes<'a>) -> Option<Self> {
+    /// The entries of a PER_TARGET GWRITE payload.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] for an empty payload or an entry that runs
+    /// past the end.
+    pub fn parse(payload: FrameBytes<'a>) -> Result<Self, PayloadError> {
         if payload.is_empty() {
-            return None;
+            return Err(PayloadError::Malformed);
         }
         let mut rest = payload;
         while !rest.is_empty() {
-            let count = rest.u8_at(3)? as usize;
+            let count = rest.get(3)? as usize;
             let skip = 4 + count;
-            rest = rest.sub(skip, rest.len().checked_sub(skip)?)?;
+            rest = rest.sub(
+                skip,
+                rest.len()
+                    .checked_sub(skip)
+                    .ok_or(PayloadError::Malformed)?,
+            )?;
         }
-        Some(Self { entries: payload })
+        Ok(Self { entries: payload })
     }
 
     /// The entries in order.
@@ -343,11 +408,14 @@ impl<'a> Iterator for GwritePerTargetIter<'a> {
         if self.rest.len() < 4 {
             return None;
         }
-        let id = self.rest.u8_at(0)?;
-        let addr = self.rest.u16_le_at(1)?;
-        let count = self.rest.u8_at(3)? as usize;
-        let data = self.rest.sub(4, count)?;
-        self.rest = self.rest.sub(4 + count, self.rest.len() - (4 + count))?;
+        let id = self.rest.get(0).ok()?;
+        let addr = self.rest.u16_le_at(1).ok()?;
+        let count = self.rest.get(3).ok()? as usize;
+        let data = self.rest.sub(4, count).ok()?;
+        self.rest = self
+            .rest
+            .sub(4 + count, self.rest.len() - (4 + count))
+            .ok()?;
         Some(GwriteTarget {
             id: Id::new(id),
             addr,
@@ -382,9 +450,15 @@ mod tests {
     #[test]
     fn gread_uniform_rejects_empty_and_short() {
         // Head present but no IDs listed.
-        assert_eq!(GreadUniform::parse(fb(&[0x84, 0x00, 0x08, 0x00])), None);
+        assert_eq!(
+            GreadUniform::parse(fb(&[0x84, 0x00, 0x08, 0x00])),
+            Err(PayloadError::Malformed)
+        );
         // Fewer than the 4 head bytes.
-        assert_eq!(GreadUniform::parse(fb(&[0x84, 0x00, 0x08])), None);
+        assert_eq!(
+            GreadUniform::parse(fb(&[0x84, 0x00, 0x08])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
@@ -417,8 +491,8 @@ mod tests {
     #[test]
     fn gread_per_target_rejects_ragged() {
         // 9 bytes: not a whole number of 5-byte entries.
-        assert!(GreadPerTarget::parse(fb(&[0; 9])).is_none());
-        assert!(GreadPerTarget::parse(fb(&[])).is_none());
+        assert!(GreadPerTarget::parse(fb(&[0; 9])).is_err());
+        assert!(GreadPerTarget::parse(fb(&[])).is_err());
     }
 
     #[test]
@@ -436,8 +510,14 @@ mod tests {
     #[test]
     fn gread_profile_uniform_rejects_empty_and_short() {
         // Slot byte present but no IDs listed.
-        assert_eq!(GreadProfileUniform::parse(fb(&[2])), None);
-        assert_eq!(GreadProfileUniform::parse(fb(&[])), None);
+        assert_eq!(
+            GreadProfileUniform::parse(fb(&[2])),
+            Err(PayloadError::Malformed)
+        );
+        assert_eq!(
+            GreadProfileUniform::parse(fb(&[])),
+            Err(PayloadError::Malformed)
+        );
     }
 
     #[test]
@@ -467,8 +547,8 @@ mod tests {
 
     #[test]
     fn gread_profile_per_target_rejects_ragged() {
-        assert!(GreadProfilePerTarget::parse(fb(&[10, 0, 20])).is_none());
-        assert!(GreadProfilePerTarget::parse(fb(&[])).is_none());
+        assert!(GreadProfilePerTarget::parse(fb(&[10, 0, 20])).is_err());
+        assert!(GreadProfilePerTarget::parse(fb(&[])).is_err());
     }
 
     #[test]
@@ -491,13 +571,13 @@ mod tests {
     fn gwrite_uniform_rejects_ragged_and_zero_count() {
         // Trailing byte past the last whole entry.
         let ragged = [0x80, 0x01, 4, 1, 1, 2, 3, 4, 2];
-        assert!(GwriteUniform::parse(fb(&ragged)).is_none());
+        assert!(GwriteUniform::parse(fb(&ragged)).is_err());
         // A zero count, with bytes after the head that would be two IDs.
-        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 0, 1, 2])).is_none());
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 0, 1, 2])).is_err());
         // A head with a good count and no entry.
-        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 4])).is_none());
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01, 4])).is_err());
         // A short head.
-        assert!(GwriteUniform::parse(fb(&[0x80, 0x01])).is_none());
+        assert!(GwriteUniform::parse(fb(&[0x80, 0x01])).is_err());
     }
 
     #[test]
@@ -572,8 +652,8 @@ mod tests {
     fn gwrite_per_target_rejects_truncated() {
         // Final entry claims count 4 but only 3 data bytes follow.
         let p = [3, 0x00, 0x00, 2, 0xAA, 0xBB, 4, 0x00, 0x01, 4, 1, 2, 3];
-        assert!(GwritePerTarget::parse(fb(&p)).is_none());
-        assert!(GwritePerTarget::parse(fb(&[])).is_none());
+        assert!(GwritePerTarget::parse(fb(&p)).is_err());
+        assert!(GwritePerTarget::parse(fb(&[])).is_err());
     }
 
     /// Every group payload parses identically no matter where the ring seam
