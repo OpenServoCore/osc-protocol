@@ -2,10 +2,31 @@
 //! opcodes and result codes, the MGMT sub-ops, the length math and the
 //! protocol's constants.
 
+use core::fmt;
+
+/// Why a byte does not convert to a wire value.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Error {
+    /// The byte is not one of the values the field takes.
+    Invalid,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Error::Invalid => "the byte is not a value the field takes",
+        })
+    }
+}
+
+impl core::error::Error for Error {}
+
 /// The ID byte of a frame. `0x01..=0xF9` is a unicast address and `0xFE` is
 /// broadcast. The other bytes address no servo.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Id(u8);
 
 impl Id {
@@ -19,12 +40,16 @@ impl Id {
         Self(b)
     }
 
-    /// An ID from a byte in `0x01..=0xF9`, and `None` for any other byte.
+    /// An ID from a byte in `0x01..=0xF9`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for any other byte.
     #[inline]
-    pub const fn try_unicast(b: u8) -> Option<Self> {
+    pub const fn try_unicast(b: u8) -> Result<Self, Error> {
         match b {
-            0x01..=0xF9 => Some(Self(b)),
-            _ => None,
+            0x01..=0xF9 => Ok(Self(b)),
+            _ => Err(Error::Invalid),
         }
     }
 
@@ -63,6 +88,7 @@ impl Id {
 /// Instruction opcode, `INST` bits `[6:4]`. `0x0` is not an opcode.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Opcode {
     /// PING: no payload, the reply carries the model number and the
     /// firmware version.
@@ -82,19 +108,22 @@ pub enum Opcode {
 }
 
 impl Opcode {
-    /// The opcode for the 3-bit field of an `INST` byte. `None` for 0 and for a
-    /// value over 7.
+    /// The opcode for the 3-bit field of an `INST` byte.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for 0 and for a value over 7.
     #[inline]
-    pub const fn from_bits(b: u8) -> Option<Opcode> {
+    pub const fn from_bits(b: u8) -> Result<Opcode, Error> {
         match b {
-            0x1 => Some(Opcode::Ping),
-            0x2 => Some(Opcode::Read),
-            0x3 => Some(Opcode::Write),
-            0x4 => Some(Opcode::Commit),
-            0x5 => Some(Opcode::Gread),
-            0x6 => Some(Opcode::Gwrite),
-            0x7 => Some(Opcode::Mgmt),
-            _ => None,
+            0x1 => Ok(Opcode::Ping),
+            0x2 => Ok(Opcode::Read),
+            0x3 => Ok(Opcode::Write),
+            0x4 => Ok(Opcode::Commit),
+            0x5 => Ok(Opcode::Gread),
+            0x6 => Ok(Opcode::Gwrite),
+            0x7 => Ok(Opcode::Mgmt),
+            _ => Err(Error::Invalid),
         }
     }
 }
@@ -102,6 +131,7 @@ impl Opcode {
 /// Status result code, `INST` bits `[6:2]`. `10..=31` are reserved.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum ResultCode {
     /// The instruction was carried out.
@@ -127,22 +157,25 @@ pub enum ResultCode {
 }
 
 impl ResultCode {
-    /// The result code for the 5-bit field of an `INST` byte. `None` for a
-    /// reserved value.
+    /// The result code for the 5-bit field of an `INST` byte.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a reserved value.
     #[inline]
-    pub const fn from_bits(b: u8) -> Option<ResultCode> {
+    pub const fn from_bits(b: u8) -> Result<ResultCode, Error> {
         match b {
-            0 => Some(ResultCode::Ok),
-            1 => Some(ResultCode::Instruction),
-            2 => Some(ResultCode::Range),
-            3 => Some(ResultCode::Access),
-            4 => Some(ResultCode::Validation),
-            5 => Some(ResultCode::Busy),
-            6 => Some(ResultCode::Limit),
-            7 => Some(ResultCode::PredecessorSilent),
-            8 => Some(ResultCode::Hardware),
-            9 => Some(ResultCode::Stream),
-            _ => None,
+            0 => Ok(ResultCode::Ok),
+            1 => Ok(ResultCode::Instruction),
+            2 => Ok(ResultCode::Range),
+            3 => Ok(ResultCode::Access),
+            4 => Ok(ResultCode::Validation),
+            5 => Ok(ResultCode::Busy),
+            6 => Ok(ResultCode::Limit),
+            7 => Ok(ResultCode::PredecessorSilent),
+            8 => Ok(ResultCode::Hardware),
+            9 => Ok(ResultCode::Stream),
+            _ => Err(Error::Invalid),
         }
     }
 }
@@ -150,6 +183,7 @@ impl ResultCode {
 /// MGMT sub-op, payload byte 0.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum MgmtOp {
     /// ENUM: find servos by UID prefix.
@@ -167,17 +201,21 @@ pub enum MgmtOp {
 }
 
 impl MgmtOp {
-    /// `None` for an unknown sub-op byte.
+    /// The sub-op for payload byte 0 of a MGMT frame.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for an unknown sub-op byte.
     #[inline]
-    pub const fn from_byte(b: u8) -> Option<MgmtOp> {
+    pub const fn from_byte(b: u8) -> Result<MgmtOp, Error> {
         match b {
-            0x01 => Some(MgmtOp::Enum),
-            0x02 => Some(MgmtOp::Assign),
-            0x03 => Some(MgmtOp::Save),
-            0x04 => Some(MgmtOp::Reboot),
-            0x05 => Some(MgmtOp::Factory),
-            0x06 => Some(MgmtOp::Cal),
-            _ => None,
+            0x01 => Ok(MgmtOp::Enum),
+            0x02 => Ok(MgmtOp::Assign),
+            0x03 => Ok(MgmtOp::Save),
+            0x04 => Ok(MgmtOp::Reboot),
+            0x05 => Ok(MgmtOp::Factory),
+            0x06 => Ok(MgmtOp::Cal),
+            _ => Err(Error::Invalid),
         }
     }
 }
@@ -189,6 +227,7 @@ impl MgmtOp {
 /// does not define.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Inst(u8);
 
 impl Inst {
@@ -248,7 +287,10 @@ impl Inst {
         if self.is_status() {
             return None;
         }
-        Opcode::from_bits((self.0 >> 4) & 0x07)
+        match Opcode::from_bits((self.0 >> 4) & 0x07) {
+            Ok(op) => Some(op),
+            Err(_) => None,
+        }
     }
 
     /// The HOLD flag (bit 0) of an instruction byte. On a status byte it reads
@@ -284,7 +326,10 @@ impl Inst {
         if !self.is_status() {
             return None;
         }
-        ResultCode::from_bits((self.0 >> 2) & 0x1F)
+        match ResultCode::from_bits((self.0 >> 2) & 0x1F) {
+            Ok(r) => Some(r),
+            Err(_) => None,
+        }
     }
 
     /// The ALERT bit (bit 0) of a status byte. The servo sets it while its
@@ -399,7 +444,11 @@ mod tests {
             assert_eq!(id.is_unicast(), unicast, "{b:#04X}");
             assert_eq!(id.is_broadcast(), broadcast, "{b:#04X}");
             assert_eq!(id.is_valid(), unicast || broadcast, "{b:#04X}");
-            assert_eq!(Id::try_unicast(b), unicast.then_some(id), "{b:#04X}");
+            assert_eq!(
+                Id::try_unicast(b),
+                unicast.then_some(id).ok_or(Error::Invalid),
+                "{b:#04X}"
+            );
         }
         assert_eq!(Id::BROADCAST, Id::new(0xFE));
     }
@@ -417,7 +466,7 @@ mod tests {
         let all = [Ping, Read, Write, Commit, Gread, Gwrite, Mgmt];
         for b in 0..=u8::MAX {
             let want = all.iter().copied().find(|op| *op as u8 == b);
-            assert_eq!(Opcode::from_bits(b), want, "{b:#04X}");
+            assert_eq!(Opcode::from_bits(b), want.ok_or(Error::Invalid), "{b:#04X}");
         }
         assert_eq!(all.map(|op| op as u8), [1, 2, 3, 4, 5, 6, 7]);
     }
@@ -439,7 +488,11 @@ mod tests {
         ];
         for b in 0..=u8::MAX {
             let want = all.iter().copied().find(|r| *r as u8 == b);
-            assert_eq!(ResultCode::from_bits(b), want, "{b:#04X}");
+            assert_eq!(
+                ResultCode::from_bits(b),
+                want.ok_or(Error::Invalid),
+                "{b:#04X}"
+            );
         }
         assert_eq!(all.map(|r| r as u8), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
@@ -450,7 +503,7 @@ mod tests {
         let all = [Enum, Assign, Save, Reboot, Factory, Cal];
         for b in 0..=u8::MAX {
             let want = all.iter().copied().find(|op| *op as u8 == b);
-            assert_eq!(MgmtOp::from_byte(b), want, "{b:#04X}");
+            assert_eq!(MgmtOp::from_byte(b), want.ok_or(Error::Invalid), "{b:#04X}");
         }
         assert_eq!(all.map(|op| op as u8), [1, 2, 3, 4, 5, 6]);
     }

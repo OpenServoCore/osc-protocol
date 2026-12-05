@@ -22,15 +22,20 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt -- --check
       - name: cargo clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          for features in "" defmt dma-buffers; do
+            cargo clippy --all-targets ${features:+--features $features} -- -D warnings
+          done
       - name: cargo build
         run: cargo build
       - name: cargo test (doctests included)
         run: cargo test
       - name: cargo test --release
         run: cargo test --release
+      - name: cargo test --features dma-buffers
+        run: cargo test --features dma-buffers
       - name: cargo doc
-        run: cargo doc --no-deps
+        run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings -W missing_docs
       - name: examples
@@ -38,8 +43,11 @@ jobs:
           cargo run --example read
           cargo run --example group_read
       - name: tests of the packaged crate
+        # crates.io refuses a git dependency, so the optional dma-buffers
+        # feature leaves the package until dma-buffers is published there.
         run: |
-          cargo package
+          sed -i '/^dma-buffers = /d' Cargo.toml
+          cargo package --allow-dirty
           tar xzf target/package/osc-protocol-*.crate -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"/osc-protocol-*
           cargo test
@@ -62,11 +70,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust (stable + targets)
+      - name: Install Rust (stable + clippy + targets)
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: riscv32imc-unknown-none-elf, thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@v2
+      - name: cargo clippy
+        run: |
+          for features in "" defmt dma-buffers; do
+            for target in riscv32imc-unknown-none-elf thumbv6m-none-eabi; do
+              cargo clippy --target $target ${features:+--features $features} -- -D warnings
+            done
+          done
       - name: cargo build (riscv32imc)
         run: cargo build --release --target riscv32imc-unknown-none-elf
       - name: cargo build (thumbv6m)
@@ -83,4 +99,4 @@ jobs:
           components: miri
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
-        run: cargo miri test
+        run: cargo miri test --features dma-buffers

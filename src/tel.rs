@@ -4,6 +4,7 @@
 //! streams at, so this module does not check them.
 
 use crate::bytes::FrameBytes;
+use crate::frame::PayloadError;
 use crate::wire::{Inst, ResultCode};
 
 /// Bytes in the head of a TEL frame payload: `seq(1) flags(1) tick(2)`.
@@ -19,6 +20,7 @@ pub const CHUNKS_MAX: usize = 2;
 
 /// One run of table bytes a row carries: `len` bytes from `addr`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Chunk {
     /// First table address.
     pub addr: u16,
@@ -36,6 +38,7 @@ impl Chunk {
 /// The chunks of a row, in the order a row carries them. A second chunk of
 /// length 0 means the row has one chunk.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Chunks(pub [Chunk; CHUNKS_MAX]);
 
 impl Chunks {
@@ -98,6 +101,7 @@ impl Chunks {
 
 /// One TEL frame payload, split: the head and the rows.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct StreamFrame<'a> {
     /// The frame's sequence number.
     pub seq: u8,
@@ -110,16 +114,27 @@ pub struct StreamFrame<'a> {
 }
 
 impl<'a> StreamFrame<'a> {
-    /// `None` when `payload` cannot be a frame of `row_bytes` rows: it is
-    /// shorter than the head, has no row, or ends in part of a row.
-    pub fn parse(payload: &'a [u8], row_bytes: usize) -> Option<Self> {
-        let (head, rows) = payload.split_first_chunk::<STREAM_HEAD_LEN>()?;
-        let n = rows.len().checked_div(row_bytes)?;
+    /// The head and the rows of a TEL frame payload whose rows are `row_bytes`
+    /// long.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadError::Malformed`] when `payload` cannot be a frame of
+    /// `row_bytes` rows: it is shorter than the head, has no row, or ends in
+    /// part of a row.
+    pub fn parse(payload: &'a [u8], row_bytes: usize) -> Result<Self, PayloadError> {
+        let (head, rows) = payload
+            .split_first_chunk::<STREAM_HEAD_LEN>()
+            .ok_or(PayloadError::Malformed)?;
+        let n = rows
+            .len()
+            .checked_div(row_bytes)
+            .ok_or(PayloadError::Malformed)?;
         if n == 0 || n * row_bytes != rows.len() {
-            return None;
+            return Err(PayloadError::Malformed);
         }
         let [seq, flags, t0, t1] = *head;
-        Some(Self {
+        Ok(Self {
             seq,
             last: flags & STREAM_FLAG_LAST != 0,
             tick: u16::from_le_bytes([t0, t1]),
@@ -157,7 +172,7 @@ pub const fn stream_head(seq: u8, last: bool, tick: u16) -> [u8; STREAM_HEAD_LEN
 #[inline]
 pub fn stream_last(inst: Inst, payload: FrameBytes<'_>) -> bool {
     inst.result() == Some(ResultCode::Stream)
-        && payload.u8_at(1).is_some_and(|f| f & STREAM_FLAG_LAST != 0)
+        && payload.get(1).is_ok_and(|f| f & STREAM_FLAG_LAST != 0)
 }
 
 #[cfg(test)]
@@ -205,10 +220,10 @@ mod tests {
         // Only bit 0 of the flags byte is the LAST flag.
         more[1] = 0xFE;
         assert!(!StreamFrame::parse(&more, 2).expect("a frame").last);
-        assert!(StreamFrame::parse(&p, 4).is_none(), "a ragged remainder");
-        assert!(StreamFrame::parse(&p[..4], 2).is_none(), "no row");
-        assert!(StreamFrame::parse(&p[..3], 2).is_none(), "no head");
-        assert!(StreamFrame::parse(&p, 0).is_none());
+        assert!(StreamFrame::parse(&p, 4).is_err(), "a ragged remainder");
+        assert!(StreamFrame::parse(&p[..4], 2).is_err(), "no row");
+        assert!(StreamFrame::parse(&p[..3], 2).is_err(), "no head");
+        assert!(StreamFrame::parse(&p, 0).is_err());
     }
 
     #[test]
