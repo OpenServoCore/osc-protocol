@@ -1,6 +1,6 @@
-# OSC-Native Protocol Rationale
+# OSC Protocol Rationale
 
-This document gives the reasons behind the osc-native protocol. It is not normative. The rules are in the [specification](specification.md), and the section numbers below ("sec N.N") refer to it.
+This document gives the reasons behind the OSC protocol. It is not normative. The rules are in the [specification](specification.md), and the section numbers below ("sec N.N") refer to it.
 
 Some choices are easier to explain against Dynamixel Protocol 2.0, the best known protocol for smart servos on a half-duplex UART bus. It is called DXL below and it appears only as a contrast.
 

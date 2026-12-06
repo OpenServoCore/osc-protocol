@@ -43,11 +43,8 @@ jobs:
           cargo run --example read
           cargo run --example group_read
       - name: tests of the packaged crate
-        # crates.io refuses a git dependency, so the optional dma-buffers
-        # feature leaves the package until dma-buffers is published there.
         run: |
-          sed -i '/^dma-buffers = /d' Cargo.toml
-          cargo package --allow-dirty
+          cargo package
           tar xzf target/package/osc-protocol-*.crate -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"/osc-protocol-*
           cargo test
