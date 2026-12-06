@@ -4,7 +4,7 @@ osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus pro
 
 It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
-osc-native is made for servos on small, cheap microcontrollers. A frame starts with a UART break and has 5 bytes of overhead, so a receiver needs no sync search and no byte stuffing, and a servo can prepare its reply while the instruction is still arriving. The [specification](docs/specification.md) holds the rules a device follows, and the [rationale](docs/rationale.md) gives the reasons behind them.
+osc-native is made for servos on small microcontrollers. A frame starts with a UART break and has 5 bytes of overhead, so a receiver needs no sync search and no byte stuffing, and a servo can prepare its reply while the instruction is still arriving. The [specification](docs/specification.md) holds the rules a device follows, and the [rationale](docs/rationale.md) gives the reasons behind them.
 
 What it has:
 
