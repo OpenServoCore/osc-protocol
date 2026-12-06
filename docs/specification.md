@@ -34,7 +34,8 @@ ends.
 
 - **Host, servo, device.** The host is the end that schedules every
   exchange. A servo is any addressable device that responds, with or
-  without a motor. "Device" means either.
+  without a motor. "Device" means either. A host reaches the bus through
+  a bus controller, which runs the wire and keeps the timing.
 - **Low, high.** The line idles high. Low is the level a transmitter
   pulls it to.
 - **Rate.** The bit rate in baud. "0.5 M" is 500 000 baud.
