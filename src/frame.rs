@@ -11,7 +11,7 @@ use crate::wire::{self, Id, Inst, MgmtOp};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
-pub enum FrameError {
+pub enum HeaderError {
     /// `LEN` is below 3, too short for `INST` and the CRC.
     ShortLen,
     /// `ID` is neither a unicast address nor broadcast.
@@ -20,17 +20,17 @@ pub enum FrameError {
     BadOpcode,
 }
 
-impl fmt::Display for FrameError {
+impl fmt::Display for HeaderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            FrameError::ShortLen => "LEN is below 3",
-            FrameError::BadId => "ID is neither a unicast address nor broadcast",
-            FrameError::BadOpcode => "an instruction frame with opcode 0",
+            HeaderError::ShortLen => "LEN is below 3",
+            HeaderError::BadId => "ID is neither a unicast address nor broadcast",
+            HeaderError::BadOpcode => "an instruction frame with opcode 0",
         })
     }
 }
 
-impl core::error::Error for FrameError {}
+impl core::error::Error for HeaderError {}
 
 /// Why a payload parser refuses. The parsers of this module, of
 /// [`group`](crate::group) and of [`tel`](crate::tel) return it.
@@ -97,7 +97,7 @@ impl Header {
     /// The header over the first four bytes of a frame.
     #[inline]
     pub fn from_bytes(b: &[u8; 4]) -> &Header {
-        // SAFETY: `Header` is 4 bytes at alignment 1 (asserted below) and
+        // SAFETY: `Header` is 4 bytes at alignment 1 (asserted above) and
         // every bit pattern is a valid one. The borrow lives as long as `b`.
         unsafe { &*(b.as_ptr() as *const Header) }
     }
@@ -105,15 +105,15 @@ impl Header {
     /// Checks that `LEN` is at least 3, that `ID` is a unicast address or
     /// broadcast, and that an instruction has an opcode. It does not look at the
     /// anchor byte, the reserved bits or the result code of a status.
-    pub fn validate(&self) -> Result<(), FrameError> {
+    pub fn validate(&self) -> Result<(), HeaderError> {
         if self.len < 3 {
-            return Err(FrameError::ShortLen);
+            return Err(HeaderError::ShortLen);
         }
         if !self.id.is_valid() {
-            return Err(FrameError::BadId);
+            return Err(HeaderError::BadId);
         }
         if !self.inst.is_status() && self.inst.opcode().is_none() {
-            return Err(FrameError::BadOpcode);
+            return Err(HeaderError::BadOpcode);
         }
         Ok(())
     }
@@ -444,7 +444,7 @@ mod tests {
     fn validate_rejects_a_short_len() {
         for len in 0..3 {
             let h = hdr(0x01, len, 0x10);
-            assert_eq!(h.validate(), Err(FrameError::ShortLen), "{len}");
+            assert_eq!(h.validate(), Err(HeaderError::ShortLen), "{len}");
         }
         for len in 3..=u8::MAX {
             let h = hdr(0x01, len, 0x10);
@@ -458,7 +458,7 @@ mod tests {
             let h = hdr(id, 0x03, 0x10);
             let want = match id {
                 0x01..=0xF9 | 0xFE => Ok(()),
-                _ => Err(FrameError::BadId),
+                _ => Err(HeaderError::BadId),
             };
             assert_eq!(h.validate(), want, "{id:#04X}");
         }
@@ -468,7 +468,7 @@ mod tests {
     fn validate_rejects_opcode_zero_and_passes_a_status() {
         for flags in 0..=0x0F {
             let h = hdr(0x01, 0x03, flags);
-            assert_eq!(h.validate(), Err(FrameError::BadOpcode), "{flags}");
+            assert_eq!(h.validate(), Err(HeaderError::BadOpcode), "{flags}");
         }
         // A status has no opcode, and `validate` does not look at its result
         // code: a reserved one passes, and `Inst::result` returns `None`.
@@ -480,9 +480,9 @@ mod tests {
     #[test]
     fn validate_reports_the_len_before_the_id() {
         let h = Header::from_bytes(&[0x00, 0x00, 0x02, 0x00]);
-        assert_eq!(h.validate(), Err(FrameError::ShortLen));
+        assert_eq!(h.validate(), Err(HeaderError::ShortLen));
         let h = Header::from_bytes(&[0x00, 0x00, 0x03, 0x00]);
-        assert_eq!(h.validate(), Err(FrameError::BadId));
+        assert_eq!(h.validate(), Err(HeaderError::BadId));
     }
 
     fn fb(b: &[u8]) -> FrameBytes<'_> {

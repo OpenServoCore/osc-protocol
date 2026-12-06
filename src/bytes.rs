@@ -8,6 +8,7 @@ use core::fmt;
 /// Why a [`FrameBytes`] accessor refuses.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 pub enum Error {
     /// The offset or the range is past the end of the bytes.
     OutOfRange,
@@ -111,7 +112,7 @@ impl<'a> FrameBytes<'a> {
 
     /// The bytes in order.
     #[inline]
-    pub fn bytes(&self) -> impl Iterator<Item = u8> + 'a {
+    pub fn bytes(&self) -> impl Iterator<Item = u8> + use<'a> {
         let (head, tail) = (self.head, self.tail);
         head.iter().chain(tail.iter()).copied()
     }

@@ -3,6 +3,8 @@
 //! tick. The device sets its own limits on a row and the rates a burst
 //! streams at, so this module does not check them.
 
+use core::num::NonZeroUsize;
+
 use crate::bytes::FrameBytes;
 use crate::frame::PayloadError;
 use crate::wire::{Inst, ResultCode};
@@ -109,8 +111,8 @@ pub struct StreamFrame<'a> {
     pub last: bool,
     /// The first row's `sample_tick`, low 16 bits.
     pub tick: u16,
-    rows: &'a [u8],
-    row_bytes: usize,
+    rows: FrameBytes<'a>,
+    row_bytes: NonZeroUsize,
 }
 
 impl<'a> StreamFrame<'a> {
@@ -122,23 +124,20 @@ impl<'a> StreamFrame<'a> {
     /// [`PayloadError::Malformed`] when `payload` cannot be a frame of
     /// `row_bytes` rows: it is shorter than the head, has no row, or ends in
     /// part of a row.
-    pub fn parse(payload: &'a [u8], row_bytes: usize) -> Result<Self, PayloadError> {
-        let (head, rows) = payload
-            .split_first_chunk::<STREAM_HEAD_LEN>()
-            .ok_or(PayloadError::Malformed)?;
-        let n = rows
+    pub fn parse(payload: FrameBytes<'a>, row_bytes: usize) -> Result<Self, PayloadError> {
+        let row_bytes = NonZeroUsize::new(row_bytes).ok_or(PayloadError::Malformed)?;
+        let rows_len = payload
             .len()
-            .checked_div(row_bytes)
+            .checked_sub(STREAM_HEAD_LEN)
             .ok_or(PayloadError::Malformed)?;
-        if n == 0 || n * row_bytes != rows.len() {
+        if rows_len == 0 || rows_len % row_bytes != 0 {
             return Err(PayloadError::Malformed);
         }
-        let [seq, flags, t0, t1] = *head;
         Ok(Self {
-            seq,
-            last: flags & STREAM_FLAG_LAST != 0,
-            tick: u16::from_le_bytes([t0, t1]),
-            rows,
+            seq: payload.get(0)?,
+            last: payload.get(1)? & STREAM_FLAG_LAST != 0,
+            tick: payload.u16_le_at(2)?,
+            rows: payload.sub(STREAM_HEAD_LEN, rows_len)?,
             row_bytes,
         })
     }
@@ -153,9 +152,11 @@ impl<'a> StreamFrame<'a> {
         self.rows.is_empty()
     }
 
-    /// The rows in order, each the chunks' bytes back to back.
-    pub fn rows(&self) -> core::slice::ChunksExact<'a, u8> {
-        self.rows.chunks_exact(self.row_bytes)
+    /// The rows in order, each the chunks' bytes back to back. A row may
+    /// span the two slices of the payload.
+    pub fn rows(&self) -> impl Iterator<Item = FrameBytes<'a>> + use<'a> {
+        let (rows, n) = (self.rows, self.row_bytes.get());
+        (0..self.len()).map_while(move |i| rows.sub(i * n, n).ok())
     }
 }
 
@@ -207,23 +208,40 @@ mod tests {
     /// length alone.
     #[test]
     fn stream_frame_takes_its_row_count_from_the_length() {
+        fn parse(p: &[u8], row_bytes: usize) -> Result<StreamFrame<'_>, PayloadError> {
+            StreamFrame::parse(FrameBytes::from(p), row_bytes)
+        }
         let p = [0x42, STREAM_FLAG_LAST, 0x34, 0x12, 1, 0, 2, 0, 3, 0];
-        let f = StreamFrame::parse(&p, 2).expect("a frame");
+        let f = parse(&p, 2).expect("a frame");
         assert_eq!((f.seq, f.last, f.tick, f.len()), (0x42, true, 0x1234, 3));
         let mut rows = f.rows();
-        assert_eq!(rows.next(), Some(&[1, 0][..]));
-        assert_eq!(rows.nth(1), Some(&[3, 0][..]));
+        assert_eq!(rows.next(), Some(FrameBytes::from(&[1, 0][..])));
+        assert_eq!(rows.nth(1), Some(FrameBytes::from(&[3, 0][..])));
         assert_eq!(rows.next(), None);
         let mut more = p;
         more[1] = 0;
-        assert!(!StreamFrame::parse(&more, 2).expect("a frame").last);
+        assert!(!parse(&more, 2).expect("a frame").last);
         // Only bit 0 of the flags byte is the LAST flag.
         more[1] = 0xFE;
-        assert!(!StreamFrame::parse(&more, 2).expect("a frame").last);
-        assert!(StreamFrame::parse(&p, 4).is_err(), "a ragged remainder");
-        assert!(StreamFrame::parse(&p[..4], 2).is_err(), "no row");
-        assert!(StreamFrame::parse(&p[..3], 2).is_err(), "no head");
-        assert!(StreamFrame::parse(&p, 0).is_err());
+        assert!(!parse(&more, 2).expect("a frame").last);
+        assert!(parse(&p, 4).is_err(), "a ragged remainder");
+        assert!(parse(&p[..4], 2).is_err(), "no row");
+        assert!(parse(&p[..3], 2).is_err(), "no head");
+        assert!(parse(&p, 0).is_err());
+    }
+
+    /// A payload that wraps a ring parses the same at every split, and a row
+    /// can span the seam.
+    #[test]
+    fn stream_frame_reads_across_the_seam() {
+        let p = [7, 0, 0x34, 0x12, 1, 2, 3, 4, 5, 6];
+        let whole = StreamFrame::parse(FrameBytes::from(&p[..]), 3).expect("a frame");
+        for k in 0..=p.len() {
+            let f = StreamFrame::parse(FrameBytes::new(&p[..k], &p[k..]), 3).expect("a frame");
+            assert_eq!((f.seq, f.last, f.tick, f.len()), (7, false, 0x1234, 2));
+            assert!(f.rows().eq(whole.rows()), "split at {k}");
+            assert!(f.rows().flat_map(|r| r.bytes()).eq(1..=6), "split at {k}");
+        }
     }
 
     #[test]

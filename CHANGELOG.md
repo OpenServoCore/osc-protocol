@@ -14,4 +14,7 @@ The first release.
 - `tel`: the TEL frame parser, the stream head and the chunk list a burst is armed with.
 - Feature `defmt`, which derives `defmt::Format` for the error types, `FrameBytes` and the parsed frame types.
 - Feature `dma-buffers`, which converts a `dma_buffers::ring::Region` of bytes into a `FrameBytes`.
+- `frame::Header::validate` returns a `frame::HeaderError`, the name `FrameError` had before. `wire::Error` and `bytes::Error` are `#[non_exhaustive]`, as the other error enums are.
+- `tel::StreamFrame::parse` takes a `FrameBytes`, so a TEL frame that wraps a ring buffer parses in place, and `StreamFrame::rows` yields each row as a `FrameBytes`.
+- The `dma-buffers` feature follows dma-buffers 0.1. A major release of dma-buffers makes a major release of osc-protocol.
 - The guide, the protocol specification, its rationale and the hardware notes, in the `docs` folder.
