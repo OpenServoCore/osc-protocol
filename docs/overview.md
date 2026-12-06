@@ -1,6 +1,6 @@
 The frame layout, payload builders and parsers of the OSC protocol.
 
-The OSC protocol is a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. This crate is `no_std` and has no required dependencies, so the same types work in a host tool and in the firmware on the servo's chip. It does no I/O and keeps no state. The full protocol is described in the [osc-native specification](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/specification.md).
+The OSC protocol is a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. This crate is `no_std` and has no required dependencies, so the same types work in a host tool and in the firmware on the servo's chip. It does no I/O and keeps no state. The full protocol is described in the [OSC protocol specification](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/specification.md).
 
 The crate only covers the parts of the protocol that every device on the bus shares. The baud rates a device offers, the layout of its register table and its limits, like the longest TEL row, are up to each device, and the code that uses the crate defines them.
 
