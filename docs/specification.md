@@ -1,6 +1,6 @@
-# OSC-Native Protocol Specification
+# OSC Protocol Specification
 
-This document specifies osc-native, a servo bus protocol on a single-wire
+This document specifies the OSC protocol, a servo bus protocol on a single-wire
 half-duplex UART. It holds what a device needs in order to work with every
 other device on the bus: the electrical and bit-level requirements, the
 framing, the CRC, the instructions and their payloads, the result codes,

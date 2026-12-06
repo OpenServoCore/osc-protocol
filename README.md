@@ -1,10 +1,10 @@
 # osc-protocol
 
-osc-protocol is a `no_std` Rust crate for osc-native, a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. The crate describes those frames. It has no required dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
+osc-protocol is a `no_std` Rust crate for the OSC protocol, a half-duplex UART bus protocol for smart servos. A host sends instruction frames, and each servo that is addressed answers with a status frame. The crate describes those frames. It has no required dependencies and does no I/O, so the same code works in a host tool and in the firmware on the servo's chip.
 
 It was built for [OpenServoCore](https://github.com/OpenServoCore), an open smart servo project, where the servo firmware and the host tools both use it.
 
-osc-native is made for servos on small microcontrollers. A frame starts with a UART break and has 5 bytes of overhead, so a receiver needs no sync search and no byte stuffing, and a servo can prepare its reply while the instruction is still arriving. The [specification](docs/specification.md) holds the rules a device follows, and the [rationale](docs/rationale.md) gives the reasons behind them.
+The OSC protocol is made for servos on small microcontrollers. A frame starts with a UART break and has 5 bytes of overhead, so a receiver needs no sync search and no byte stuffing, and a servo can prepare its reply while the instruction is still arriving. The [specification](docs/specification.md) holds the rules a device follows, and the [rationale](docs/rationale.md) gives the reasons behind them.
 
 What it has:
 
@@ -18,11 +18,11 @@ The crate only covers the parts of the protocol that every device on the bus sha
 
 ## Getting started
 
-The crate is not on crates.io yet, so add it as a git dependency:
+Add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-osc-protocol = { git = "https://github.com/OpenServoCore/osc-protocol" }
+osc-protocol = "0.1"
 ```
 
 It builds on stable Rust 1.92 or newer.
@@ -34,7 +34,7 @@ Both features are off by default.
 | Feature | What it turns on |
 |---|---|
 | `defmt` | `defmt::Format` for the error types, `FrameBytes` and the parsed frame types. |
-| `dma-buffers` | `FrameBytes::from` for a `Region` of bytes from a ring of the [`dma-buffers`](https://github.com/OpenServoCore/dma-buffers) crate. |
+| `dma-buffers` | `FrameBytes::from` for a `Region` of bytes from a ring of the [`dma-buffers`](https://crates.io/crates/dma-buffers) crate. |
 
 ## Example
 
@@ -85,7 +85,7 @@ The guide is in [`docs`](docs), one file per topic. `cargo doc --open` shows the
 | [The frame](docs/frame.md) | The bytes of a frame, from the break to the CRC. |
 | [Building and parsing](docs/usage.md) | A status reply, a group write with its errors, and a CRC from a hardware unit. |
 | [Design choices](docs/design.md) | What the types refuse, and every rule the caller has to follow where the crate takes speed over a check. |
-| [The osc-native specification](docs/specification.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
+| [The OSC protocol specification](docs/specification.md) | The protocol itself: framing, instructions, timing and the MGMT sub-ops. |
 | [The rationale](docs/rationale.md) | Why the protocol is built the way it is. Not normative. |
 | [Hardware](docs/hardware.md) | What a microcontroller and the wiring need in order to implement the protocol. Not normative. |
 

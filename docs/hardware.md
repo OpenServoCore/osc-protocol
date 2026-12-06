@@ -1,6 +1,6 @@
-# Hardware for an OSC-Native Device
+# Hardware for an OSC Protocol Device
 
-This document describes the hardware a device needs in order to implement the osc-native protocol. It is for someone who chooses a microcontroller for a servo or wires a host. It is not normative. The rules are in the [specification](specification.md), and the section numbers below ("sec N.N") refer to it.
+This document describes the hardware a device needs in order to implement the OSC protocol. It is for someone who chooses a microcontroller for a servo or wires a host. It is not normative. The rules are in the [specification](specification.md), and the section numbers below ("sec N.N") refer to it.
 
 ## The UART
 
