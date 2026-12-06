@@ -15,6 +15,8 @@ Where the types can hold a rule, they do.
 - A `FrameBuf` smaller than 6 bytes does not build.
 - [`wire::Inst::instruction`] keeps the reserved flag bit at 0.
 
+[`wire::Inst::opcode`] and [`wire::Inst::result`] return an `Option`, not a `Result`. An `Inst` holds any byte, and `None` says the byte is not of that kind: `opcode` of a status byte, `result` of an instruction byte, or a code the protocol reserves. That is an answer, not a failure. [`frame::Header::validate`] refuses an instruction with the reserved opcode 0, and [`wire::Inst::is_status`] tells the two kinds of byte apart.
+
 The crate has one `unsafe` block, the cast in [`frame::Header::from_bytes`]. A `const` assert checks the layout the cast needs.
 
 ## The rules the caller follows

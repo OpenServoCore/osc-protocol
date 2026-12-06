@@ -7,6 +7,7 @@ use core::fmt;
 /// Why a byte does not convert to a wire value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 pub enum Error {
     /// The byte is not one of the values the field takes.
     Invalid,
