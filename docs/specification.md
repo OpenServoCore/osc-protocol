@@ -528,10 +528,13 @@ Each element of a chain is a complete status frame with its own CRC.
 - The host schedules the bus. One instruction or one chain is
   outstanding at a time. The timeout for a reply is RESPONSE_DEADLINE
   plus the time of the reply frame. A chain adds, per chain slot, the
-  larger of RESPONSE_DEADLINE and the readiness lag of 5 ms (sec 6). The
-  successor of a silent slot reclaims one RESPONSE_DEADLINE after it is
-  ready (sec 5), and it can be ready up to 5 ms after the end of the
-  GREAD, because of the traffic it still has to work through.
+  largest of RESPONSE_DEADLINE, the readiness lag of 5 ms (sec 6) and the
+  wire time of the largest frame (sec 3.1). The successor of a silent
+  slot reclaims one RESPONSE_DEADLINE after it is ready (sec 5), and it
+  can be ready up to 5 ms after the end of the GREAD, because of the
+  traffic it still has to work through. A predecessor that sends its
+  break and then stalls holds its successor for the wire time of the
+  largest frame plus RESPONSE_DEADLINE (sec 5).
 
 Note: [hardware.md](hardware.md) describes hardware that meets these
 requirements, for a host and for a servo.
